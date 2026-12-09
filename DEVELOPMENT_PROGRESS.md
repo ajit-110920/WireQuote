@@ -86,5 +86,46 @@
 #### Remaining Issues / Next Steps
 
 - No unresolved migration or test issues.
-- Before starting **Milestone 2.3 (Backend JWT Verification & Multi-Tenant API)**, ensure `backend/.env` exists locally (gitignored) with `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` so the backend can verify JWTs against the live Supabase JWKS endpoint.
-- Stopping after Milestone 2.2 for user review before starting Milestone 2.3.
+- Proceeded to Milestone 2.3 upon user approval.
+
+---
+
+### Milestone 2.3: Backend JWT Verification & Multi-Tenant API
+
+**Status:** Completed
+**Date:** 2026-12-09
+
+#### Completed Tasks
+
+1. **Backend Environment & Live JWKS Verification**
+   - Created `backend/.env` from `backend/.env.example` using the Supabase URL and publishable key from `frontend/.env` (verified excluded from Git via `git check-ignore`).
+   - Verified live Supabase JWKS endpoint (`auth/v1/.well-known/jwks.json`) returns `EC` / `ES256` (`P-256`) public signing keys.
+2. **Backend Dependencies (`backend/.venv`)**
+   - Installed `pyjwt[crypto]==2.15.1` (`PyJWT` + `cryptography`), verified `pip check`, and updated `backend/requirements.txt` and `backend/requirements.lock`.
+3. **JWT Verification & Multi-Tenant Guards**
+   - Implemented `backend/app/core/security.py` (`SupabaseJWTVerifier`, `get_current_user`) verifying signing algorithm (`ES256`/`RS256` via cached JWKS, or optional `HS256` only when secret is configured; rejects `alg=none`), signature, `iss`, `aud="authenticated"`, `exp`, `role="authenticated"`, and `sub` UUID.
+   - Implemented `backend/app/core/tenant.py` (`get_tenant_context`, `require_company_roles`, `require_company_admin`) verifying active company membership (`X-Company-ID` or single-membership resolution) and enforcing role-based access control.
+4. **User-JWT-Forwarded Supabase Client & API Endpoints**
+   - Implemented `backend/app/services/supabase_rest.py` (`SupabaseRestClient`) forwarding verified user JWTs (`Authorization: Bearer <token>` + publishable key) to PostgREST/RPC without using service-role keys or bypassing RLS.
+   - Implemented `backend/app/schemas/tenant.py`, `backend/app/api/routes/auth.py` (`GET /api/v1/auth/me`), and `backend/app/api/routes/companies.py` (`POST /api/v1/companies`, `GET /api/v1/companies/current`, `PATCH /api/v1/companies/current` with owner/admin role check and tenant-scoped `logo_path` validation), mounted in `backend/app/main.py`.
+5. **Security & Multi-Tenant Integration Tests**
+   - Added `backend/tests/test_security.py` (8 tests) and `backend/tests/test_tenant_api.py` (8 tests).
+
+#### Test & Verification Results
+
+- **Backend `pytest`** (`backend/.venv/Scripts/python.exe -m pytest`): **27 passed** (`7.30s`, 0 warnings)
+  - `tests/test_config.py`: 3 passed
+  - `tests/test_health.py`: 4 passed (Phase 1 preserved)
+  - `tests/test_migrations.py`: 4 passed
+  - `tests/test_security.py`: 8 passed (valid ES256, expired, tampered signature, wrong iss, wrong aud, `alg=none`/unconfigured HS256, non-authenticated role/bad `sub`, unconfigured 503)
+  - `tests/test_tenant_api.py`: 8 passed (401 missing/invalid/expired tokens, `/auth/me` JWT forwarding, atomic company onboarding, cross-company `X-Company-ID` 403, unauthorized `estimator` role 403 on PATCH, tenant-scoped `logo_path` validation, malformed/multi-company header checks, Phase 1 public `/health` & `/api/v1/health`)
+- **Live JWKS Fetch Check**: Loaded 1 key with algorithm `['ES256']`.
+- **Frontend Lint** (`npm run lint` / `oxlint`): **0 warnings, 0 errors** (12 files checked)
+- **Frontend Unit Tests** (`npm test` / `vitest run`): **3 test files passed, 9 tests passed** (`9.13s`)
+- **Frontend Production Build** (`npm run build` / `tsc -b && vite build`): **Succeeded** (`977ms`)
+- **Git Exclusion Check**: Confirmed `frontend/.env`, `backend/.env`, and `.env` remain excluded by `.gitignore`.
+
+#### Remaining Issues / Next Steps
+
+- No unresolved issues.
+- Stopping after Milestone 2.3 for user review before starting **Milestone 2.4 (Frontend Authentication Flows)**.
