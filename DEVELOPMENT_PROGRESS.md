@@ -48,4 +48,43 @@
 #### Notes / Next Steps
 
 - `backend/.env` does not exist yet on disk; before Milestone 2.3 (Backend JWT Verification), copy `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` into `backend/.env`.
-- Stopping after Milestone 2.1 for user verification before proceeding to **Milestone 2.2 (Database Schema, SQL Migrations & RLS Policies)**.
+- Proceeded to Milestone 2.2 upon user approval.
+
+---
+
+### Milestone 2.2: Database Schema, SQL Migrations & RLS Policies
+
+**Status:** Completed
+**Date:** 2026-12-09
+
+#### Completed Tasks
+
+1. **Versioned SQL Migrations (`supabase/migrations/`)**
+   - `0001_initial_schema.sql`: Created `public.profiles`, `public.companies`, and `public.company_members` with PKs, FKs, validation constraints, tenant lookup indexes, `updated_at` triggers, and `on_auth_user_created` automatic profile provisioning trigger.
+   - `0002_grants_rls_and_functions.sql`: Explicitly revoked `PUBLIC`/`anon` access, granted least-privilege `authenticated` table permissions, implemented non-recursive `SECURITY DEFINER` helpers (`is_company_member`, `is_company_admin`, `is_company_owner`) with `SET search_path = ''`, added immutability and owner/last-owner role guard triggers (`guard_company_immutable_fields`, `guard_company_member_changes`), enabled RLS policies across all 3 tables, and implemented atomic `create_company_with_owner(...)` RPC.
+   - `0003_storage_company_assets.sql`: Created private storage bucket `company-assets` (`public = false`, 2 MB limit, PNG/JPEG/WebP) and tenant-scoped `storage.objects` RLS policies enforcing `<company_id>/logo/<filename>`.
+2. **Database Verification & Isolation Script (`supabase/verification/verify_milestone_2_2.sql`)**
+   - Applied all three migrations in order via Supabase Dashboard SQL Editor.
+   - Executed read-only verification queries (`A1`–`A5`) and transactional isolation tests (`Part B`, wrapped in `BEGIN; ... ROLLBACK;`).
+3. **Static Migration Integrity Tests (`backend/tests/test_migrations.py`)**
+   - Added 4 automated tests checking migration ordering, RLS enablement, explicit grant revocations, `SECURITY DEFINER` fixed `search_path = ''`, and private storage policy invariants.
+
+#### Database Verification & Regression Results
+
+- **Supabase SQL Editor Verification (`verify_milestone_2_2.sql`)**:
+  - `A1`–`A5` passed (tables & RLS enabled, indexes created, `anon`/`PUBLIC` excluded from table grants, `SECURITY DEFINER` functions configured with `search_path = ''`, private `company-assets` bucket & 4 storage policies active).
+  - `Part B` passed inside `BEGIN; ... ROLLBACK;` (auto-profile creation, atomic `create_company_with_owner`, cross-company `SELECT`/`UPDATE` blocked, direct `INSERT` into `companies`/`company_members` blocked, last-owner demotion blocked, cross-tenant storage read/upload blocked, `anon` access blocked; all temporary test records rolled back cleanly so no test data remains).
+- **Backend `pytest`** (`backend/.venv/Scripts/python.exe -m pytest`): **11 passed** (`1.55s`, 0 warnings)
+  - `tests/test_config.py`: 3 passed
+  - `tests/test_health.py`: 4 passed (Phase 1 preserved)
+  - `tests/test_migrations.py`: 4 passed
+- **Frontend Lint** (`npm run lint` / `oxlint`): **0 warnings, 0 errors** (12 files checked)
+- **Frontend Unit Tests** (`npm test` / `vitest run`): **3 test files passed, 9 tests passed** (`9.19s`)
+- **Frontend Production Build** (`npm run build` / `tsc -b && vite build`): **Succeeded** (`379ms`, 17 modules transformed)
+- **Git Exclusion Check**: Confirmed `frontend/.env`, `backend/.env`, and `.env` remain excluded by `.gitignore`.
+
+#### Remaining Issues / Next Steps
+
+- No unresolved migration or test issues.
+- Before starting **Milestone 2.3 (Backend JWT Verification & Multi-Tenant API)**, ensure `backend/.env` exists locally (gitignored) with `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` so the backend can verify JWTs against the live Supabase JWKS endpoint.
+- Stopping after Milestone 2.2 for user review before starting Milestone 2.3.

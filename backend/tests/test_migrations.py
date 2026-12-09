@@ -1,0 +1,51 @@
+"""Static integrity checks for Milestone 2.2 SQL migration and verification files."""
+
+from pathlib import Path
+import re
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+MIGRATIONS_DIR = REPO_ROOT / "supabase" / "migrations"
+VERIFICATION_FILE = REPO_ROOT / "supabase" / "verification" / "verify_milestone_2_2.sql"
+
+
+def test_migration_files_exist_in_order() -> None:
+    expected = [
+        "0001_initial_schema.sql",
+        "0002_grants_rls_and_functions.sql",
+        "0003_storage_company_assets.sql",
+    ]
+    for filename in expected:
+        assert (MIGRATIONS_DIR / filename).is_file(), f"Missing {filename}"
+    assert VERIFICATION_FILE.is_file()
+
+
+def test_all_public_tables_have_rls_enabled_and_explicit_grants() -> None:
+    schema_sql = (MIGRATIONS_DIR / "0001_initial_schema.sql").read_text(encoding="utf-8")
+    rls_sql = (MIGRATIONS_DIR / "0002_grants_rls_and_functions.sql").read_text(encoding="utf-8")
+
+    created_tables = re.findall(r"CREATE TABLE IF NOT EXISTS public\.(\w+)", schema_sql)
+    assert set(created_tables) == {"profiles", "companies", "company_members"}
+
+    for table in created_tables:
+        assert f"ALTER TABLE public.{table} ENABLE ROW LEVEL SECURITY;" in rls_sql
+        assert f"REVOKE ALL ON TABLE public.{table} FROM PUBLIC, anon, authenticated;" in rls_sql
+
+
+def test_security_definer_functions_lock_search_path() -> None:
+    for sql_file in MIGRATIONS_DIR.glob("*.sql"):
+        raw_content = sql_file.read_text(encoding="utf-8")
+        content = re.sub(r"--.*", "", raw_content)
+        # Every SECURITY DEFINER declaration must be paired closely with SET search_path = ''
+        matches = list(re.finditer(r"SECURITY DEFINER", content))
+        assert all(
+            "SET search_path = ''" in content[m.start() : m.start() + 120]
+            for m in matches
+        ), f"SECURITY DEFINER without fixed search_path in {sql_file.name}"
+
+
+def test_storage_bucket_is_private_and_tenant_scoped() -> None:
+    storage_sql = (MIGRATIONS_DIR / "0003_storage_company_assets.sql").read_text(encoding="utf-8")
+    assert "'company-assets'" in storage_sql
+    assert "false" in storage_sql
+    assert "public.is_company_member" in storage_sql
+    assert "public.is_company_admin" in storage_sql
