@@ -128,4 +128,47 @@
 #### Remaining Issues / Next Steps
 
 - No unresolved issues.
-- Stopping after Milestone 2.3 for user review before starting **Milestone 2.4 (Frontend Authentication Flows)**.
+- Proceeded to Milestone 2.4 upon user approval.
+
+---
+
+### Milestone 2.4: Frontend Authentication Flows
+
+**Status:** Completed
+**Date:** 2026-12-10
+
+#### Completed Tasks
+
+1. **Auth State & PKCE Session Management**
+   - Implemented `frontend/src/context/auth-context.ts` and `frontend/src/context/AuthContext.tsx` wrapping Supabase Auth (`flowType: 'pkce'`, `onAuthStateChange`, `getSession`, `signInWithPassword`, `signUp`, `resend`, `resetPasswordForEmail`, `updateUser`, `signOut`).
+   - Integrated active sessions with FastAPI `GET /api/v1/auth/me` via `fetchAuthMe` in `frontend/src/lib/api.ts` (and `frontend/src/types/auth.ts`), handling `401` session expiration cleanly without logging access tokens.
+2. **Authentication Pages & Protected Routing**
+   - Implemented `/login` (`LoginPage.tsx`), `/register` (`RegisterPage.tsx`), `/forgot-password` (`ForgotPasswordPage.tsx`), `/reset-password` (`ResetPasswordPage.tsx`), `/auth/callback` (`AuthCallbackPage.tsx`), and protected `/account` (`AccountPage.tsx`).
+   - Preserved Phase 1 health check UI on `/` and `/health` (`HealthStatusPage.tsx`) inside an auth-aware `Navbar`.
+   - Implemented `ProtectedRoute` and `PublicOnlyRoute` in `frontend/src/components/auth/`.
+3. **Open-Redirect Protection & Accessible UI Components**
+   - Implemented `sanitizeRedirectPath`, `buildAuthRedirectUrl`, and `parseAuthUrlError` in `frontend/src/lib/redirects.ts`.
+   - Created reusable UI & layout components under `frontend/src/components/ui/` and `frontend/src/components/layout/`.
+4. **Automated Tests**
+   - Added `frontend/src/lib/redirects.test.ts` (4 tests), extended `frontend/src/lib/api.test.ts` (5 tests total), and added `frontend/src/pages/AuthFlows.test.tsx` (9 tests).
+
+#### Automated & Manual Verification Results
+
+- **Backend `pytest`** (`backend/.venv/Scripts/python.exe -m pytest`): **27 passed** (`2.35s`, 0 warnings)
+- **Frontend Lint** (`npm run lint` / `oxlint`): **0 warnings, 0 errors** (34 files checked)
+- **Frontend Unit & Integration Tests** (`npm test` / `vitest run`): **5 test files passed, 24 tests passed** (`15.95s`)
+  - `src/App.test.tsx`: 2 passed (Phase 1 preserved)
+  - `src/lib/supabase.test.ts`: 4 passed
+  - `src/lib/api.test.ts`: 5 passed
+  - `src/lib/redirects.test.ts`: 4 passed
+  - `src/pages/AuthFlows.test.tsx`: 9 passed
+- **Frontend Production Build** (`npm run build` / `tsc -b && vite build`): **Succeeded** (`569ms`, 87 modules transformed)
+- **Git Exclusion Check**: Confirmed `frontend/.env`, `backend/.env`, and `.env` are ignored by `.gitignore` and not tracked in Git.
+- **Manual Browser & Supabase Dashboard Verification (Passed):**
+  - Configured Supabase Site URL, 4 allowed redirect URLs, email provider/confirmation, and minimum password length (8).
+  - Verified frontend-to-backend connectivity, protected-route redirect to `/login`, real user registration + email verification, backend JWT verification + profile retrieval via `GET /api/v1/auth/me`, session persistence across browser refresh, logout + protected-route enforcement, and forgot/reset password + re-login.
+
+#### Remaining Issues / Non-Blocking Optimization Items
+
+- **Vite Bundle-Size Advisory (Non-blocking):** Production build emits a warning that `dist/assets/index-*.js` is `514.43 kB` (> `500 kB` threshold) due to bundling `@supabase/supabase-js` and `react-router-dom` into a single chunk. Add route-level `React.lazy()` code splitting and/or manual chunking (`build.rolldownOptions.output.codeSplitting`) in a future optimization pass.
+- Stopping after Milestone 2.4 for user review before starting **Milestone 2.5 (Protected Routes, Company Onboarding, Profile Management & Basic Dashboard)**.

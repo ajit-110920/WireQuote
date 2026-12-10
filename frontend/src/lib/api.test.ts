@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { fetchHealthStatus, getApiBaseUrl } from '@/lib/api'
+import {
+  ApiError,
+  fetchAuthMe,
+  fetchHealthStatus,
+  getApiBaseUrl,
+} from '@/lib/api'
 
 describe('api client', () => {
   afterEach(() => {
@@ -48,5 +53,59 @@ describe('api client', () => {
       'Health check failed with status 503',
     )
   })
-})
 
+  it('fetches /api/v1/auth/me with Bearer token', async () => {
+    const payload = {
+      user_id: '11111111-1111-1111-1111-111111111111',
+      email: 'contractor@example.com',
+      role: 'authenticated',
+      profile: {
+        id: '11111111-1111-1111-1111-111111111111',
+        email: 'contractor@example.com',
+        full_name: 'Alex Spark',
+        created_at: null,
+        updated_at: null,
+      },
+      memberships: [],
+    }
+
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => payload,
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const result = await fetchAuthMe('jwt-token-value')
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      'http://127.0.0.1:8000/api/v1/auth/me',
+      expect.objectContaining({
+        method: 'GET',
+        headers: expect.objectContaining({
+          Authorization: 'Bearer jwt-token-value',
+        }),
+      }),
+    )
+    expect(result).toEqual(payload)
+  })
+
+  it('throws ApiError with backend detail on 401', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: false,
+        status: 401,
+        json: async () => ({ detail: 'Invalid or expired authentication token.' }),
+      }),
+    )
+
+    await expect(fetchAuthMe('expired-token')).rejects.toMatchObject({
+      name: 'ApiError',
+      status: 401,
+      message: 'Invalid or expired authentication token.',
+    })
+
+    const err = new ApiError(401, 'Unauthorized')
+    expect(err.status).toBe(401)
+  })
+})
