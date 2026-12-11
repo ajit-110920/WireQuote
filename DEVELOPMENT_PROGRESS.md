@@ -215,4 +215,38 @@
 - **RLS Company Deletion Constraint (Intentional Security Design):** `public.companies` intentionally disallows `DELETE` for `authenticated` under Milestone 2.2 RLS policies. Live E2E tests therefore reuse fixed `WireQuote E2E Primary` and `WireQuote E2E Secondary` companies on the dedicated test account and clean up all uploaded storage objects on exit rather than bypassing RLS or using a `service_role` key.
 - **Playwright Browser Channel Fallback:** Downloading Playwright's standalone Chromium binary from `cdn.playwright.dev` timed out/reset; `frontend/playwright.config.ts` uses Playwright's bundled Chromium if present or falls back cleanly to local Google Chrome (`channel: 'chrome'`).
 - **Vite Bundle-Size Advisory (Non-blocking):** Production build reports `dist/assets/index-*.js` at `549.97 kB` (> `500 kB` threshold) due to single-chunk bundling; route-level lazy loading / chunk splitting can be added in a future optimization pass.
-- Stopping after Milestone 2.5 for user review before starting **Milestone 2.6 (Multi-Tenant Isolation Testing & Phase 2 Finalization)**.
+- Proceeded to Milestone 2.6 upon user approval.
+
+---
+
+### Milestone 2.6: Multi-Tenant Isolation Testing & Phase 2 Finalization
+
+**Status:** Completed (Phase 2 Complete)
+**Date:** 2026-12-11
+
+#### Completed Tasks
+
+1. **Security Audit**
+   - Audited `0001_initial_schema.sql`, `0002_grants_rls_and_functions.sql`, `0003_storage_company_assets.sql`, `backend/app/core/security.py`, `backend/app/core/tenant.py`, `backend/app/services/supabase_rest.py`, and `backend/app/api/routes/companies.py`; confirmed strict RLS, JWT verification, tenant guards, and storage isolation without `service_role` usage.
+2. **Real Supabase & Mocked Multi-Tenant Security Suites**
+   - Extended `backend/tests/test_tenant_api.py` covering `owner`, `admin`, `estimator`, and `viewer` RBAC permissions.
+   - Created `backend/tests/test_supabase_isolation_live.py` (`@pytest.mark.live_supabase`) executing real cross-tenant isolation, manipulated `X-Company-ID`, direct PostgREST bypass attempts (`companies`, `profiles`, `company_members`), private `company-assets` storage isolation (list/read/sign/upload/replace/delete), anonymous denial, `owner`/`admin`/`estimator`/`viewer` RBAC, last-owner safeguards, and unassigned-user denial against live Tokyo Supabase + FastAPI JWKS verification.
+   - Created `frontend/e2e/mocked/milestone-2-6-isolation.mocked.spec.ts` (mocked RBAC UI enforcement for `admin`, `estimator`, `viewer`, plus `401` expired session handling) and `frontend/e2e/live/milestone-2-6-isolation.live.spec.ts` (real multi-user Tenant A vs Tenant B browser isolation, tampered `localStorage` fallback, temporary `estimator` read-only UI check with guaranteed cleanup, and permanent 0-company User C `/onboarding` redirect).
+   - Updated `scripts/run-all-tests.ps1`, `backend/pyproject.toml`, and `frontend/.env.e2e.example` so offline/mocked tests and real Supabase integration tests are cleanly separated while runnable together via `.\scripts\run-all-tests.ps1 -IncludeLiveE2E`.
+
+#### Final Regression & Live Verification Results (`.\scripts\run-all-tests.ps1 -IncludeLiveE2E`)
+
+- **Backend `pytest`**: **29 passed, 0 failed, 0 skipped** (`40.00s`, 0 warnings — includes 27 mocked/unit tests + 2 live Supabase isolation/unassigned-user tests)
+- **Frontend Lint (`oxlint`)**: **0 warnings, 0 errors** (53 files checked)
+- **Frontend Unit/Integration (`vitest run`)**: **7 test files passed, 34 tests passed** (`18.82s`)
+- **Frontend Production Build (`tsc -b && vite build`)**: **Succeeded** (`720ms`, 96 modules transformed; non-blocking Vite chunk advisory `549.97 kB`)
+- **Playwright Chromium E2E (`npm run test:e2e`)**: **7 passed, 0 failed, 0 skipped, 0 blocked** (`1.7m`)
+  - `chromium-mocked`: **4 passed** (`4.8s`, `10.0s`, `3.0s`, `9.8s`)
+  - `chromium-live`: **3 passed** (`38.4s`, `11.7s`, `4.3s`)
+- **Total Automated Tests Passed:** **70 passed (0 failed, 0 skipped, 0 blocked)**
+- **Git Exclusion & Credential Safety**: Confirmed `.env`, `backend/.env`, `frontend/.env`, and `frontend/.env.e2e` are excluded via `.gitignore`; zero secrets or `service_role` keys committed or used.
+
+#### Phase 2 Status & Next Steps
+
+- **Phase 2 (Supabase Auth, Multi-Tenancy, RLS, Onboarding, Company Profile/Logo & Isolation Verification) is complete.**
+- Stopping here for user approval before beginning **Phase 3**.

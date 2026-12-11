@@ -208,17 +208,23 @@ def api_harness() -> dict[str, Any]:
 
     user_a = uuid4()
     user_b = uuid4()
+    admin_a = uuid4()
     estimator_a = uuid4()
+    viewer_a = uuid4()
     no_company_user = uuid4()
 
     fake_supabase.seed_user(user_a, "owner-a@example.com", "Owner Alpha")
     fake_supabase.seed_user(user_b, "owner-b@example.com", "Owner Beta")
+    fake_supabase.seed_user(admin_a, "admin-a@example.com", "Admin Alpha")
     fake_supabase.seed_user(estimator_a, "estimator-a@example.com", "Estimator Alpha")
+    fake_supabase.seed_user(viewer_a, "viewer-a@example.com", "Viewer Alpha")
     fake_supabase.seed_user(no_company_user, "new-user@example.com", "New Contractor")
 
     company_a = fake_supabase.seed_company("Alpha Electrical", user_a)
     company_b = fake_supabase.seed_company("Beta Wiring", user_b)
+    fake_supabase.add_membership(company_a, admin_a, "admin")
     fake_supabase.add_membership(company_a, estimator_a, "estimator")
+    fake_supabase.add_membership(company_a, viewer_a, "viewer")
 
     def sign_token(user_id: UUID, email: str, exp_seconds: int = 300) -> str:
         now = datetime.now(timezone.utc)
@@ -242,7 +248,9 @@ def api_harness() -> dict[str, Any]:
         "supabase": fake_supabase,
         "user_a": user_a,
         "user_b": user_b,
+        "admin_a": admin_a,
         "estimator_a": estimator_a,
+        "viewer_a": viewer_a,
         "no_company_user": no_company_user,
         "company_a": company_a,
         "company_b": company_b,
@@ -361,32 +369,55 @@ def test_unauthorized_role_cannot_update_company_profile(
     api_harness: dict[str, Any],
 ) -> None:
     client: TestClient = api_harness["client"]
+    admin_token = api_harness["sign_token"](
+        api_harness["admin_a"], "admin-a@example.com"
+    )
     estimator_token = api_harness["sign_token"](
         api_harness["estimator_a"], "estimator-a@example.com"
     )
+    viewer_token = api_harness["sign_token"](
+        api_harness["viewer_a"], "viewer-a@example.com"
+    )
     company_a = str(api_harness["company_a"])
 
-    # Estimator can read their active company
-    read_resp = client.get(
-        "/api/v1/companies/current",
-        headers={
-            "Authorization": f"Bearer {estimator_token}",
-            "X-Company-ID": company_a,
-        },
+    # Admin can read and update active company
+    assert (
+        client.get(
+            "/api/v1/companies/current",
+            headers={"Authorization": f"Bearer {admin_token}", "X-Company-ID": company_a},
+        ).status_code
+        == 200
     )
-    assert read_resp.status_code == 200
-    assert read_resp.json()["current_role"] == "estimator"
+    assert (
+        client.patch(
+            "/api/v1/companies/current",
+            headers={"Authorization": f"Bearer {admin_token}", "X-Company-ID": company_a},
+            json={"quote_prefix": "ADM-"},
+        ).status_code
+        == 200
+    )
 
-    # Estimator cannot update company profile
-    patch_resp = client.patch(
-        "/api/v1/companies/current",
-        headers={
-            "Authorization": f"Bearer {estimator_token}",
-            "X-Company-ID": company_a,
-        },
-        json={"name": "Unauthorized Rename"},
-    )
-    assert patch_resp.status_code == 403
+    # Estimator and viewer can read active company, but cannot update
+    for role_name, token in [("estimator", estimator_token), ("viewer", viewer_token)]:
+        read_resp = client.get(
+            "/api/v1/companies/current",
+            headers={
+                "Authorization": f"Bearer {token}",
+                "X-Company-ID": company_a,
+            },
+        )
+        assert read_resp.status_code == 200
+        assert read_resp.json()["current_role"] == role_name
+
+        patch_resp = client.patch(
+            "/api/v1/companies/current",
+            headers={
+                "Authorization": f"Bearer {token}",
+                "X-Company-ID": company_a,
+            },
+            json={"name": f"Unauthorized Rename by {role_name}"},
+        )
+        assert patch_resp.status_code == 403
 
 
 def test_owner_can_update_company_and_logo_path_is_tenant_scoped(

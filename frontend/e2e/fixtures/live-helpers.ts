@@ -24,6 +24,36 @@ export function getLiveE2EConfig(): LiveE2EConfig {
   }
 }
 
+export function getSecondLiveE2EConfig(): LiveE2EConfig {
+  const supabaseUrl = (process.env.VITE_SUPABASE_URL ?? '').trim()
+  const publishableKey = (process.env.VITE_SUPABASE_PUBLISHABLE_KEY ?? '').trim()
+  const email = (process.env.E2E_SECOND_USER_EMAIL ?? '').trim()
+  const password = (process.env.E2E_SECOND_USER_PASSWORD ?? '').trim()
+
+  return {
+    ready: Boolean(supabaseUrl && publishableKey && email && password),
+    supabaseUrl,
+    publishableKey,
+    email,
+    password,
+  }
+}
+
+export function getUnassignedLiveE2EConfig(): LiveE2EConfig {
+  const supabaseUrl = (process.env.VITE_SUPABASE_URL ?? '').trim()
+  const publishableKey = (process.env.VITE_SUPABASE_PUBLISHABLE_KEY ?? '').trim()
+  const email = (process.env.E2E_UNASSIGNED_USER_EMAIL ?? '').trim()
+  const password = (process.env.E2E_UNASSIGNED_USER_PASSWORD ?? '').trim()
+
+  return {
+    ready: Boolean(supabaseUrl && publishableKey && email && password),
+    supabaseUrl,
+    publishableKey,
+    email,
+    password,
+  }
+}
+
 export async function signInViaUI(
   page: Page,
   email: string,

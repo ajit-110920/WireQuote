@@ -216,6 +216,11 @@ test.describe('Milestone 2.5 E2E (Live Supabase + FastAPI)', () => {
       } else {
         await page.getByLabel('Switch company').selectOption(secondaryCompanyId)
         await expect(
+          page.getByTestId('sidebar-company-name'),
+        ).toHaveText(SECONDARY_COMPANY_NAME, { timeout: 15_000 })
+        await page.getByRole('link', { name: 'Dashboard' }).click()
+        await expect(page).toHaveURL(/\/dashboard/)
+        await expect(
           page.getByRole('heading', { name: SECONDARY_COMPANY_NAME }),
         ).toBeVisible({ timeout: 15_000 })
       }

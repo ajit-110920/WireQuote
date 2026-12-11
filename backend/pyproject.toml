@@ -2,4 +2,6 @@
 testpaths = ["tests"]
 pythonpath = ["."]
 addopts = "-v"
-
+markers = [
+    "live_supabase: real integration tests against the configured Supabase project",
+]

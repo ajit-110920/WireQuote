@@ -5,9 +5,30 @@ param(
 $ErrorActionPreference = 'Stop'
 $RepoRoot = Resolve-Path (Join-Path $PSScriptRoot '..')
 
+if ($IncludeLiveE2E) {
+    $e2eEnvPath = Join-Path $RepoRoot 'frontend\.env.e2e'
+    if (Test-Path $e2eEnvPath) {
+        Get-Content $e2eEnvPath | ForEach-Object {
+            $trimmed = $_.Trim()
+            if ($trimmed -and -not $trimmed.StartsWith('#') -and $trimmed.Contains('=')) {
+                $parts = $trimmed.Split('=', 2)
+                $key = $parts[0].Trim()
+                $val = $parts[1].Trim()
+                if ($key -and -not (Test-Path "Env:$key")) {
+                    Set-Item -Path "Env:$key" -Value $val
+                }
+            }
+        }
+    }
+}
+
 Write-Host '=== 1/5 Backend pytest ===' -ForegroundColor Cyan
 Push-Location (Join-Path $RepoRoot 'backend')
-& .\.venv\Scripts\python.exe -m pytest
+if ($IncludeLiveE2E) {
+    & .\.venv\Scripts\python.exe -m pytest
+} else {
+    & .\.venv\Scripts\python.exe -m pytest -m "not live_supabase"
+}
 if ($LASTEXITCODE -ne 0) { Pop-Location; exit $LASTEXITCODE }
 Pop-Location
 

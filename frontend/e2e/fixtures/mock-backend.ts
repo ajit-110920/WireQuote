@@ -40,6 +40,7 @@ export interface MockBackendState {
   deletedStoragePaths: string[]
   lastCompanyHeaders: string[]
   failNextCompanyPatch: boolean
+  forceExpiredSession: boolean
 }
 
 function createUnsignedTestJwt(userId: string, email: string): string {
@@ -78,6 +79,7 @@ export async function installMockBackend(
     deletedStoragePaths: [],
     lastCompanyHeaders: [],
     failNextCompanyPatch: false,
+    forceExpiredSession: false,
   }
 
   const fulfillJson = async (route: Route, status: number, body: unknown) => {
@@ -241,8 +243,8 @@ export async function installMockBackend(
     }
 
     const authHeader = request.headers()['authorization']
-    if (!authHeader || !authHeader.startsWith('Bearer ')) {
-      await fulfillJson(route, 401, { detail: 'Missing authentication credentials.' })
+    if (!authHeader || !authHeader.startsWith('Bearer ') || state.forceExpiredSession) {
+      await fulfillJson(route, 401, { detail: 'Invalid or expired authentication token.' })
       return
     }
 
