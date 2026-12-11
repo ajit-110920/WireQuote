@@ -2,9 +2,11 @@
 .env
 .env.*
 !.env.example
+!.env.e2e.example
 **/.env
 **/.env.*
 !**/.env.example
+!**/.env.e2e.example
 *.pem
 *.key
 *.crt
@@ -45,6 +47,9 @@ pnpm-debug.log*
 # Testing & coverage
 coverage/
 test-results/
+playwright-report/
+blob-report/
+playwright/.cache/
 
 # OS & Editors
 .DS_Store

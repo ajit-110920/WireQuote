@@ -11,7 +11,7 @@ export function AuthCallbackPage() {
 
   const urlError = parseAuthUrlError(location.search, location.hash)
   const linkType = searchParams.get('type')
-  const nextPath = sanitizeRedirectPath(searchParams.get('next'), '/account')
+  const nextPath = sanitizeRedirectPath(searchParams.get('next'), '/dashboard')
 
   if (urlError) {
     return (

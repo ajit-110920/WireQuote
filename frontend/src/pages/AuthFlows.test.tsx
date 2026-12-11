@@ -4,6 +4,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AppRoutes } from '@/App'
 import { AuthProvider } from '@/context/AuthContext'
+import { TenantProvider } from '@/context/TenantContext'
 
 function createFakeSession(email = 'contractor@example.com'): Session {
   return {
@@ -97,7 +98,9 @@ function renderWithAuth(
   render(
     <MemoryRouter initialEntries={initialEntries}>
       <AuthProvider supabaseClient={mock.client}>
-        <AppRoutes />
+        <TenantProvider supabaseClient={mock.client}>
+          <AppRoutes />
+        </TenantProvider>
       </AuthProvider>
     </MemoryRouter>,
   )
@@ -160,7 +163,7 @@ describe('Milestone 2.4 authentication flows', () => {
     ).toBeInTheDocument()
   })
 
-  it('blocks open redirect on login ?next=https://evil.com and routes to /account', async () => {
+  it('blocks open redirect on login ?next=https://evil.com and routes to /onboarding when no company exists', async () => {
     const session = createFakeSession()
     vi.stubGlobal(
       'fetch',
@@ -194,10 +197,9 @@ describe('Milestone 2.4 authentication flows', () => {
 
     await waitFor(() => {
       expect(
-        screen.getByRole('heading', { name: 'Authenticated Account' }),
+        screen.getByRole('heading', { name: 'Set up your contracting company' }),
       ).toBeInTheDocument()
     })
-    expect(await screen.findByText('Verified')).toBeInTheDocument()
   })
 
   it('validates registration and displays email verification screen with resend', async () => {

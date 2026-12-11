@@ -18,7 +18,7 @@ export function LoginPage() {
   const [searchParams] = useSearchParams()
 
   const locationState = location.state as LocationState | null
-  const nextPath = sanitizeRedirectPath(searchParams.get('next'), '/account')
+  const nextPath = sanitizeRedirectPath(searchParams.get('next'), '/dashboard')
 
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')

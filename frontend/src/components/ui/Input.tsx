@@ -13,6 +13,7 @@ export function Input({
   id,
   className = '',
   required,
+  onWheel,
   ...props
 }: InputProps) {
   const generatedId = useId()
@@ -43,6 +44,13 @@ export function Input({
         required={required}
         aria-invalid={error ? true : undefined}
         aria-describedby={describedBy || undefined}
+        onWheel={(event) => {
+          // Prevent accidental mouse-wheel stepping on focused number inputs when scrolling forms
+          if (props.type === 'number') {
+            event.currentTarget.blur()
+          }
+          onWheel?.(event)
+        }}
         className={`block w-full rounded-lg border bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 shadow-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 ${
           error
             ? 'border-red-400 focus-visible:ring-red-500'

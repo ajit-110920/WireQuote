@@ -144,10 +144,10 @@ export function HealthStatusPage() {
               <div className="flex items-center gap-3 text-sm">
                 {user ? (
                   <Link
-                    to="/account"
+                    to="/dashboard"
                     className="font-medium text-slate-900 underline underline-offset-4 hover:text-slate-700"
                   >
-                    Go to Account
+                    Go to Workspace
                   </Link>
                 ) : (
                   <>

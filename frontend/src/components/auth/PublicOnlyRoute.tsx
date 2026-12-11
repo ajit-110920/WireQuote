@@ -18,7 +18,7 @@ export function PublicOnlyRoute({ children }: { children: ReactNode }) {
   }
 
   if (session) {
-    const nextPath = sanitizeRedirectPath(searchParams.get('next'), '/account')
+    const nextPath = sanitizeRedirectPath(searchParams.get('next'), '/dashboard')
     return <Navigate to={nextPath} replace />
   }
 

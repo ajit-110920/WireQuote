@@ -135,10 +135,19 @@ export function AccountPage() {
               </div>
 
               {backendAuth.memberships.length === 0 ? (
-                <Alert variant="info" title="Company onboarding upcoming">
-                  Your account is authenticated and verified. Multi-tenant
-                  company onboarding and workspace management will be added in
-                  Milestone 2.5.
+                <Alert variant="info" title="No company workspace yet">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <span>
+                      Your account is verified. Create your first contracting
+                      company workspace to continue.
+                    </span>
+                    <Link
+                      to="/onboarding"
+                      className="font-medium text-sky-950 underline underline-offset-4"
+                    >
+                      Set up company
+                    </Link>
+                  </div>
                 </Alert>
               ) : (
                 <ul className="divide-y divide-slate-200 rounded-lg border border-slate-200">

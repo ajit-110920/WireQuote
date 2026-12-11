@@ -1,9 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   ApiError,
+  createCompany,
   fetchAuthMe,
+  fetchCurrentCompany,
   fetchHealthStatus,
   getApiBaseUrl,
+  updateCurrentCompany,
 } from '@/lib/api'
 
 describe('api client', () => {
@@ -107,5 +110,70 @@ describe('api client', () => {
 
     const err = new ApiError(401, 'Unauthorized')
     expect(err.status).toBe(401)
+  })
+
+  it('calls tenant company endpoints with Bearer JWT and X-Company-ID header', async () => {
+    const companyId = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
+    const companyResponse = {
+      id: companyId,
+      name: 'Summit Electrical',
+      slug: null,
+      email: 'quotes@summit.test',
+      phone: null,
+      address: null,
+      website: null,
+      tax_id: null,
+      currency_code: 'AUD',
+      default_tax_rate: 10,
+      quote_prefix: 'SE-',
+      terms_and_conditions: null,
+      logo_path: null,
+      created_by: '11111111-1111-1111-1111-111111111111',
+      created_at: '2026-12-10T00:00:00Z',
+      updated_at: '2026-12-10T00:00:00Z',
+      current_role: 'owner',
+    }
+
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => companyResponse,
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const created = await createCompany('jwt-token', {
+      name: 'Summit Electrical',
+      currency_code: 'AUD',
+      default_tax_rate: 10,
+      quote_prefix: 'SE-',
+    })
+    expect(created.id).toBe(companyId)
+    expect(fetchMock).toHaveBeenCalledWith(
+      'http://127.0.0.1:8000/api/v1/companies',
+      expect.objectContaining({ method: 'POST' }),
+    )
+
+    await fetchCurrentCompany('jwt-token', companyId)
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      'http://127.0.0.1:8000/api/v1/companies/current',
+      expect.objectContaining({
+        method: 'GET',
+        headers: expect.objectContaining({
+          Authorization: 'Bearer jwt-token',
+          'X-Company-ID': companyId,
+        }),
+      }),
+    )
+
+    await updateCurrentCompany('jwt-token', companyId, { quote_prefix: 'SUM-' })
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      'http://127.0.0.1:8000/api/v1/companies/current',
+      expect.objectContaining({
+        method: 'PATCH',
+        headers: expect.objectContaining({
+          Authorization: 'Bearer jwt-token',
+          'X-Company-ID': companyId,
+        }),
+      }),
+    )
   })
 })

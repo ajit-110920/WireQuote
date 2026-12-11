@@ -1,0 +1,58 @@
+import { createClient, type SupabaseClient } from '@supabase/supabase-js'
+import { expect, type Page } from '@playwright/test'
+
+export interface LiveE2EConfig {
+  ready: boolean
+  supabaseUrl: string
+  publishableKey: string
+  email: string
+  password: string
+}
+
+export function getLiveE2EConfig(): LiveE2EConfig {
+  const supabaseUrl = (process.env.VITE_SUPABASE_URL ?? '').trim()
+  const publishableKey = (process.env.VITE_SUPABASE_PUBLISHABLE_KEY ?? '').trim()
+  const email = (process.env.E2E_USER_EMAIL ?? '').trim()
+  const password = (process.env.E2E_USER_PASSWORD ?? '').trim()
+
+  return {
+    ready: Boolean(supabaseUrl && publishableKey && email && password),
+    supabaseUrl,
+    publishableKey,
+    email,
+    password,
+  }
+}
+
+export async function signInViaUI(
+  page: Page,
+  email: string,
+  password: string,
+): Promise<void> {
+  await page.goto('/login')
+  await page.getByLabel('Work email').fill(email)
+  await page.getByLabel('Password').fill(password)
+  await page.getByRole('button', { name: 'Sign in' }).click()
+  await expect(page).toHaveURL(/\/(dashboard|onboarding)/, { timeout: 20_000 })
+}
+
+export async function createAuthenticatedTestClient(
+  config: LiveE2EConfig,
+): Promise<SupabaseClient> {
+  const client = createClient(config.supabaseUrl, config.publishableKey, {
+    auth: {
+      persistSession: false,
+      autoRefreshToken: false,
+    },
+  })
+
+  const { error } = await client.auth.signInWithPassword({
+    email: config.email,
+    password: config.password,
+  })
+  if (error) {
+    throw new Error(`Failed to authenticate E2E test client: ${error.message}`)
+  }
+
+  return client
+}

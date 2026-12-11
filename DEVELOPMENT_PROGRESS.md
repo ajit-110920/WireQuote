@@ -171,4 +171,48 @@
 #### Remaining Issues / Non-Blocking Optimization Items
 
 - **Vite Bundle-Size Advisory (Non-blocking):** Production build emits a warning that `dist/assets/index-*.js` is `514.43 kB` (> `500 kB` threshold) due to bundling `@supabase/supabase-js` and `react-router-dom` into a single chunk. Add route-level `React.lazy()` code splitting and/or manual chunking (`build.rolldownOptions.output.codeSplitting`) in a future optimization pass.
-- Stopping after Milestone 2.4 for user review before starting **Milestone 2.5 (Protected Routes, Company Onboarding, Profile Management & Basic Dashboard)**.
+- Proceeded to Milestone 2.5 upon user approval.
+
+---
+
+### Milestone 2.5: Company Onboarding, Profile Management, Logo Upload, Dashboard & Playwright E2E
+
+**Status:** Completed
+**Date:** 2026-12-11
+
+#### Completed Tasks
+
+1. **Company Onboarding & Workspace Guard**
+   - Implemented `frontend/src/pages/OnboardingPage.tsx` and `frontend/src/components/auth/CompanyRequiredRoute.tsx`.
+   - Redirects authenticated users without active memberships to `/onboarding`, creates companies atomically via `POST /api/v1/companies` (`create_company_with_owner`), prevents duplicate submissions, and updates post-auth routing to `/dashboard`.
+2. **Multi-Tenant Context & Switching**
+   - Implemented `frontend/src/context/tenant-context.ts` and `frontend/src/context/TenantContext.tsx`.
+   - Persists active company selection per `user.id` in `localStorage`, validates stored/selected IDs against `GET /api/v1/auth/me` memberships, forwards `Authorization` + `X-Company-ID` on `GET`/`PATCH /api/v1/companies/current`, prevents stale cross-company data during switches using `AbortController` and ID checks, and clears tenant state on logout.
+3. **Company Profile Management & Private Logo Storage**
+   - Implemented `frontend/src/pages/CompanySettingsPage.tsx` and `frontend/src/lib/storage.ts`.
+   - Enforces `owner`/`admin`-only editing (read-only view for `estimator`/`viewer` roles), validates PNG/JPEG/WebP up to `2 MB`, renders local previews and short-lived (`300s`) signed URLs for the private `company-assets` bucket, safely replaces logos without losing the previous logo on API failure, and logs sanitized non-sensitive warnings on non-blocking cleanup errors.
+   - Fixed `<Input type="number">` in `frontend/src/components/ui/Input.tsx` to blur on mouse-wheel scroll so focused numeric inputs (e.g., `12%` tax rate) are not accidentally stepped when scrolling forms.
+4. **Responsive SaaS Dashboard & Navigation**
+   - Implemented collapsible `frontend/src/components/layout/DashboardLayout.tsx`, `frontend/src/pages/DashboardPage.tsx`, and `frontend/src/pages/ComingSoonPage.tsx` (`/quotations`, `/customers`, `/products`), displaying real tenant configuration defaults and honest `Coming Soon` modules without fabricated statistics.
+5. **Automation-First Testing (`Vitest` + `Playwright`)**
+   - Added unit/integration tests in `frontend/src/lib/storage.test.ts` (4 tests), `frontend/src/lib/api.test.ts` (6 tests), and `frontend/src/pages/TenantWorkspace.test.tsx` (5 tests).
+   - Configured Playwright (`frontend/playwright.config.ts`), reusable fixtures (`frontend/e2e/fixtures/`), mocked Chromium E2E suite (`frontend/e2e/mocked/milestone-2-5.mocked.spec.ts`), live Supabase Chromium E2E suite (`frontend/e2e/live/milestone-2-5.live.spec.ts`), `.env.e2e.example` template, and unified runner `scripts/run-all-tests.ps1`.
+
+#### Automated & Manual Verification Results
+
+- **Unified Suite (`.\scripts\run-all-tests.ps1 -IncludeLiveE2E`)**:
+  - **Backend `pytest`**: **27 passed** (`2.51s`, 0 warnings)
+  - **Frontend Lint (`oxlint`)**: **0 warnings, 0 errors** (51 files checked)
+  - **Frontend Unit/Integration (`vitest run`)**: **7 test files passed, 34 tests passed** (`28.95s`)
+  - **Frontend Production Build (`tsc -b && vite build`)**: **Succeeded** (`661ms`, 96 modules transformed)
+  - **Playwright `chromium-mocked`**: **2 passed** (`4.4s`, `8.2s`) — protected routes, onboarding, `12%` wheel regression, profile edits, invalid/`> 2 MB` rejection, logo replacement & failed-PATCH preservation, multi-company switching, tampered `localStorage` fallback, and logout cleanup.
+  - **Playwright `chromium-live` (Live FastAPI + Tokyo Supabase)**: **1 passed** (`29.9s`, **0 failed, 0 skipped, 0 blocked**) — real login, onboarding (`WireQuote E2E Primary` & `WireQuote E2E Secondary`), `12%` tax rate + wheel check, profile persistence, SVG/`> 2 MB` rejection, private logo upload/replacement + live `company-assets` storage deletion verification + `Remove Logo`, multi-company switching, and logout cleanup.
+- **Manual Browser Verification**: Earlier 9 main Milestone 2.5 flows confirmed passed by user.
+- **Git Exclusion Check**: Confirmed `.env`, `backend/.env`, `frontend/.env`, and `frontend/.env.e2e` remain ignored by `.gitignore`; zero secrets or credentials committed.
+
+#### Remaining Issues / Non-Blocking Notes
+
+- **RLS Company Deletion Constraint (Intentional Security Design):** `public.companies` intentionally disallows `DELETE` for `authenticated` under Milestone 2.2 RLS policies. Live E2E tests therefore reuse fixed `WireQuote E2E Primary` and `WireQuote E2E Secondary` companies on the dedicated test account and clean up all uploaded storage objects on exit rather than bypassing RLS or using a `service_role` key.
+- **Playwright Browser Channel Fallback:** Downloading Playwright's standalone Chromium binary from `cdn.playwright.dev` timed out/reset; `frontend/playwright.config.ts` uses Playwright's bundled Chromium if present or falls back cleanly to local Google Chrome (`channel: 'chrome'`).
+- **Vite Bundle-Size Advisory (Non-blocking):** Production build reports `dist/assets/index-*.js` at `549.97 kB` (> `500 kB` threshold) due to single-chunk bundling; route-level lazy loading / chunk splitting can be added in a future optimization pass.
+- Stopping after Milestone 2.5 for user review before starting **Milestone 2.6 (Multi-Tenant Isolation Testing & Phase 2 Finalization)**.

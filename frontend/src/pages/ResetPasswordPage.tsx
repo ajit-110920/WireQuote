@@ -135,9 +135,9 @@ export function ResetPasswordPage() {
           type="button"
           className="w-full"
           size="lg"
-          onClick={() => navigate('/account', { replace: true })}
+          onClick={() => navigate('/dashboard', { replace: true })}
         >
-          Continue to Account
+          Continue to Workspace
         </Button>
       </AuthLayout>
     )

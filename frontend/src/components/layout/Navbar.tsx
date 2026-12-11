@@ -6,9 +6,12 @@ import { useAuth } from '@/context/auth-context'
 
 export function Navbar() {
   const appName = import.meta.env.VITE_APP_NAME?.trim() || 'WireQuote'
-  const { user, loading, signOut } = useAuth()
+  const { user, backendAuth, loading, signOut } = useAuth()
   const navigate = useNavigate()
   const [signingOut, setSigningOut] = useState(false)
+
+  const hasCompany = (backendAuth?.memberships ?? []).some((m) => m.is_active)
+  const workspaceHref = hasCompany ? '/dashboard' : '/onboarding'
 
   const handleSignOut = async () => {
     setSigningOut(true)
@@ -40,12 +43,20 @@ export function Navbar() {
               System Health
             </Link>
             {user && (
-              <Link
-                to="/account"
-                className="text-slate-600 hover:text-slate-900 transition-colors"
-              >
-                Account
-              </Link>
+              <>
+                <Link
+                  to={workspaceHref}
+                  className="text-slate-600 hover:text-slate-900 transition-colors"
+                >
+                  {hasCompany ? 'Dashboard' : 'Onboarding'}
+                </Link>
+                <Link
+                  to="/account"
+                  className="text-slate-600 hover:text-slate-900 transition-colors"
+                >
+                  Account
+                </Link>
+              </>
             )}
           </nav>
         </div>
@@ -59,10 +70,10 @@ export function Navbar() {
                 {user.email}
               </span>
               <Link
-                to="/account"
+                to={workspaceHref}
                 className="sm:hidden text-xs font-medium text-slate-700 hover:text-slate-900 px-2 py-1"
               >
-                Account
+                {hasCompany ? 'Dashboard' : 'Onboarding'}
               </Link>
               <Button
                 variant="outline"

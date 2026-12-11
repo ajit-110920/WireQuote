@@ -79,7 +79,7 @@ export function RegisterPage() {
         return
       }
 
-      navigate('/account', { replace: true })
+      navigate('/dashboard', { replace: true })
     } finally {
       setSubmitting(false)
     }
