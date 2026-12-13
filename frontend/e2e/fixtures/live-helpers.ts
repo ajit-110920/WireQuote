@@ -76,13 +76,27 @@ export async function createAuthenticatedTestClient(
     },
   })
 
-  const { error } = await client.auth.signInWithPassword({
-    email: config.email,
-    password: config.password,
-  })
-  if (error) {
-    throw new Error(`Failed to authenticate E2E test client: ${error.message}`)
+  let lastError: string | null = null
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    try {
+      const { error } = await client.auth.signInWithPassword({
+        email: config.email,
+        password: config.password,
+      })
+      if (!error) {
+        return client
+      }
+      lastError = error.message
+      if (!error.message.toLowerCase().includes('fetch')) {
+        break
+      }
+    } catch (err: unknown) {
+      lastError = err instanceof Error ? err.message : String(err)
+    }
+    if (attempt < 3) {
+      await new Promise((resolve) => setTimeout(resolve, 1500))
+    }
   }
 
-  return client
+  throw new Error(`Failed to authenticate E2E test client: ${lastError ?? 'unknown error'}`)
 }

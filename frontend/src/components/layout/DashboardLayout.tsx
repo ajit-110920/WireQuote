@@ -15,7 +15,7 @@ interface NavItem {
 const NAV_ITEMS: NavItem[] = [
   { to: '/dashboard', label: 'Dashboard', shortLabel: 'D' },
   { to: '/quotations', label: 'Quotations', comingSoon: true, shortLabel: 'Q' },
-  { to: '/customers', label: 'Customers', comingSoon: true, shortLabel: 'C' },
+  { to: '/customers', label: 'Customers', shortLabel: 'C' },
   {
     to: '/products',
     label: 'Products & Materials',

@@ -250,3 +250,51 @@
 
 - **Phase 2 (Supabase Auth, Multi-Tenancy, RLS, Onboarding, Company Profile/Logo & Isolation Verification) is complete.**
 - Stopping here for user approval before beginning **Phase 3**.
+
+---
+
+## Phase 3: Core Quotation & Business Modules
+
+### Milestone 3.1: Customer Management
+
+**Status:** Completed (Live Verified)
+**Date:** 2026-12-13
+
+#### Completed Tasks
+
+1. **Database Schema, Grants, Triggers & RLS (`supabase/migrations/0004_customers.sql`, `supabase/verification/verify_milestone_3_1.sql`)**
+   - Created `public.customers` supporting individual and business customers, optional contact/billing/site address fields, `country` defaulting to `'India'`, `is_active` soft-archive state, and audit columns (`created_by`, `created_at`, `updated_at`) without unique constraints on customer names or phone numbers.
+   - Configured explicit `SELECT, INSERT, UPDATE` grants to `authenticated` (withholding `DELETE` grant and `DELETE` RLS policy to prohibit permanent customer deletion).
+   - Added `public.can_edit_company_customers(uuid)` (`SECURITY DEFINER SET search_path = ''`), `public.guard_customer_changes()` trigger (making `id`, `company_id`, `created_by`, `created_at` immutable and restricting `is_active` changes to `owner`/`admin` even over direct PostgREST `PATCH`), and tenant-scoped RLS policies.
+   - Applied `0004_customers.sql` via Supabase Dashboard SQL Editor and verified both Part A and Part B of `supabase/verification/verify_milestone_3_1.sql`.
+2. **Backend FastAPI Customer API & Resilience Hardening**
+   - Implemented `GET /api/v1/customers`, `POST /api/v1/customers`, `GET /api/v1/customers/{id}`, `PATCH /api/v1/customers/{id}`, `POST /api/v1/customers/{id}/archive`, and `POST /api/v1/customers/{id}/restore` (`backend/app/api/routes/customers.py`, `backend/app/schemas/customer.py`).
+   - Enforces verified JWT + active `X-Company-ID` membership, role-based access (`owner`/`admin` full + archive/restore; `estimator` view/create/edit; `viewer` read-only), PostgREST search delimiter sanitization (`sanitize_postgrest_search`), server-side pagination, filtering, stable sorting, `extra="forbid"` schemas, and server-derived `company_id`/`created_by`.
+   - Hardened `backend/app/services/supabase_rest.py`, `backend/app/core/security.py`, and `backend/app/api/routes/auth.py` against Supabase Tokyo cold TLS/handshake latency (`27.2s` cold vs `0.76s` warm) via per-event-loop stateless HTTP connection pooling (`WeakKeyDictionary`, `retries=2`, idempotent `GET` stale-socket retry), `PyJWKClientConnectionError` retry/503 handling, and concurrent `asyncio.gather(...)` in `GET /api/v1/auth/me`.
+3. **Frontend Customer Management UI**
+   - Implemented `frontend/src/pages/CustomersPage.tsx`, `frontend/src/components/customers/CustomerFormModal.tsx`, `frontend/src/components/customers/CustomerDetailModal.tsx`, `frontend/src/types/customer.ts`, and `frontend/src/lib/api.ts` customer methods.
+   - Replaced the `/customers` placeholder in `App.tsx`, activated `/customers` navigation in `DashboardLayout.tsx`, and promoted Customers on `DashboardPage.tsx` (`Quotations` and `Products & Materials` remain `Coming Soon`; no fabricated data).
+   - Keyed `CustomersWorkspace` by `activeCompanyId` with `AbortController` request cancellation to prevent stale customer data across company switching or logout.
+4. **Automated & Live Verification Suites**
+   - Added `backend/tests/test_customers_api.py` (5 unit/API tests), `backend/tests/test_customers_live.py` (`@pytest.mark.live_supabase`), migration checks in `backend/tests/test_migrations.py`, `frontend/src/lib/api.test.ts` customer tests, `frontend/src/pages/CustomersPage.test.tsx` (3 tests), `frontend/e2e/mocked/milestone-3-1-customers.mocked.spec.ts` (2 tests), and `frontend/e2e/live/milestone-3-1-customers.live.spec.ts` (1 live test).
+   - Configured live tests to reuse dedicated E2E records (`WireQuote E2E Customer`, `WireQuote E2E Browser Customer`, `WireQuote E2E Paginate 01..10`) cleanly without accumulating archived customer rows or modifying personal company data.
+
+#### Final Regression & Live Verification Results (`.\scripts\run-all-tests.ps1 -IncludeLiveE2E`)
+
+- **Total Run Duration:** `4m 26s` (exit code `0`)
+- **Backend `pytest`**: **36 passed, 0 failed, 0 skipped** (`54.26s` — 33 unit/API/security/migration tests + 3 live Supabase cross-tenant isolation, RBAC, storage, and PostgREST safeguard tests)
+- **Frontend Lint (`oxlint`)**: **0 warnings, 0 errors** (60 files checked in `114ms`)
+- **Frontend Unit/Integration (`vitest run`)**: **8 test files passed, 38 tests passed** (`9.32s`)
+- **Frontend Production Build (`tsc -b && vite build`)**: **Succeeded** (`876ms`, 99 modules transformed)
+- **Playwright Chromium E2E (`npm run test:e2e`)**: **10 passed, 0 failed, 0 skipped** (`2.9m`)
+  - `chromium-mocked`: **6 passed** (`12.6s`, `35.2s`, `9.2s`, `9.5s`, `4.6s`, `32.3s`)
+  - `chromium-live`: **4 passed** (`21.7s`, `7.5s`, `3.3s`, `17.7s`)
+- **Total Automated Tests Passed:** **84 passed (0 failed, 0 skipped, 0 blocked)**
+- **Git Exclusion Check**: Confirmed `.env`, `backend/.env`, `frontend/.env`, and `frontend/.env.e2e` remain excluded via `.gitignore`; zero credentials or `service_role` keys committed or used.
+
+#### Configuration Notes & Non-Blocking Advisories
+
+- **Vite Bundle-Size Advisory (Non-blocking):** Production build outputs `dist/assets/index-EXT8G8-n.js` at `574.39 kB` (`159.81 kB` gzip), above Vite's `500 kB` chunk advisory threshold; route-based code splitting can be introduced in a future optimization pass.
+- **Windows Vitest Worker Configuration:** `frontend/vitest.config.ts` uses `pool: 'vmThreads'` and `maxWorkers: 2` to prevent parallel Windows `jsdom` environment startup CPU contention across the 8 test files.
+- **Permanent Customer Deletion Restriction (Intentional Security Design):** `public.customers` intentionally withholds `DELETE` grants and policies; live verification tests reuse dedicated named test records on `WireQuote E2E Primary` and normalize/restore state on exit.
+- Stopping here before **Milestone 3.2** pending user approval.

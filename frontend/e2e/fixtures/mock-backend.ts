@@ -29,6 +29,30 @@ interface MockMembership {
   created_at: string
 }
 
+export interface MockCustomer {
+  id: string
+  company_id: string
+  customer_type: 'individual' | 'business'
+  name: string
+  business_name: string | null
+  contact_person: string | null
+  email: string | null
+  phone: string | null
+  alternate_phone: string | null
+  billing_address: string | null
+  site_address: string | null
+  city: string | null
+  state: string | null
+  postal_code: string | null
+  country: string
+  tax_id: string | null
+  notes: string | null
+  is_active: boolean
+  created_by: string
+  created_at: string
+  updated_at: string
+}
+
 export interface MockBackendState {
   userId: string
   email: string
@@ -36,6 +60,7 @@ export interface MockBackendState {
   password: string
   companies: Map<string, MockCompany>
   memberships: MockMembership[]
+  customers: MockCustomer[]
   storageObjects: Map<string, Buffer>
   deletedStoragePaths: string[]
   lastCompanyHeaders: string[]
@@ -67,6 +92,7 @@ export async function installMockBackend(
   const fullName = overrides.fullName ?? 'E2E Test Contractor'
   const accessToken = createUnsignedTestJwt(userId, email)
   let companySeq = 0
+  let customerSeq = 0
 
   const state: MockBackendState = {
     userId,
@@ -75,6 +101,7 @@ export async function installMockBackend(
     password,
     companies: new Map(),
     memberships: [],
+    customers: [],
     storageObjects: new Map(),
     deletedStoragePaths: [],
     lastCompanyHeaders: [],
@@ -363,6 +390,205 @@ export async function installMockBackend(
           ...updated,
           current_role: membership.role,
         })
+        return
+      }
+    }
+
+    if (
+      pathname === '/api/v1/customers' ||
+      pathname.startsWith('/api/v1/customers/')
+    ) {
+      const companyId = request.headers()['x-company-id']
+      if (!companyId) {
+        await fulfillJson(route, 400, { detail: 'X-Company-ID required' })
+        return
+      }
+      state.lastCompanyHeaders.push(companyId)
+      const membership = state.memberships.find(
+        (m) => m.company_id === companyId && m.is_active,
+      )
+      const company = state.companies.get(companyId)
+      if (!membership || !company) {
+        await fulfillJson(route, 403, {
+          detail: 'You do not have access to the requested company.',
+        })
+        return
+      }
+
+      if (pathname === '/api/v1/customers' && request.method() === 'GET') {
+        const page = Math.max(1, Number(url.searchParams.get('page') ?? '1'))
+        const pageSize = Math.max(
+          1,
+          Math.min(100, Number(url.searchParams.get('page_size') ?? '20')),
+        )
+        const search = (url.searchParams.get('search') ?? '').trim().toLowerCase()
+        const statusFilter = url.searchParams.get('status') ?? 'active'
+        const customerType = url.searchParams.get('customer_type') ?? ''
+        const sortBy = url.searchParams.get('sort_by') ?? 'created_at'
+        const sortDir = url.searchParams.get('sort_dir') ?? 'desc'
+
+        const filtered = state.customers.filter((c) => {
+          if (c.company_id !== companyId) return false
+          if (statusFilter === 'active' && !c.is_active) return false
+          if (statusFilter === 'archived' && c.is_active) return false
+          if (customerType && c.customer_type !== customerType) return false
+          if (search) {
+            const haystack = [
+              c.name,
+              c.business_name ?? '',
+              c.email ?? '',
+              c.phone ?? '',
+            ]
+              .join(' ')
+              .toLowerCase()
+            if (!haystack.includes(search)) return false
+          }
+          return true
+        })
+
+        filtered.sort((a, b) => {
+          const av = String(
+            sortBy === 'name'
+              ? a.name
+              : sortBy === 'updated_at'
+                ? a.updated_at
+                : a.created_at,
+          ).toLowerCase()
+          const bv = String(
+            sortBy === 'name'
+              ? b.name
+              : sortBy === 'updated_at'
+                ? b.updated_at
+                : b.created_at,
+          ).toLowerCase()
+          const cmp = av.localeCompare(bv) || a.id.localeCompare(b.id)
+          return sortDir === 'asc' ? cmp : -cmp
+        })
+
+        const total = filtered.length
+        const totalPages = total === 0 ? 0 : Math.ceil(total / pageSize)
+        const start = (page - 1) * pageSize
+        const items = filtered.slice(start, start + pageSize)
+        await fulfillJson(route, 200, {
+          items,
+          total,
+          page,
+          page_size: pageSize,
+          total_pages: totalPages,
+        })
+        return
+      }
+
+      if (pathname === '/api/v1/customers' && request.method() === 'POST') {
+        if (!['owner', 'admin', 'estimator'].includes(membership.role)) {
+          await fulfillJson(route, 403, {
+            detail: 'Insufficient company permissions for this action.',
+          })
+          return
+        }
+        const payload = request.postDataJSON() as Record<string, unknown>
+        const rawName = String(payload.name ?? '').trim()
+        if (rawName.length < 2) {
+          await fulfillJson(route, 422, {
+            detail: 'Customer name must be at least 2 characters.',
+          })
+          return
+        }
+        customerSeq += 1
+        const now = new Date().toISOString()
+        const created: MockCustomer = {
+          id: `cccccccc-cccc-cccc-cccc-${String(customerSeq).padStart(12, '0')}`,
+          company_id: companyId,
+          customer_type:
+            payload.customer_type === 'business' ? 'business' : 'individual',
+          name: rawName,
+          business_name: (payload.business_name as string | null) ?? null,
+          contact_person: (payload.contact_person as string | null) ?? null,
+          email: (payload.email as string | null) ?? null,
+          phone: (payload.phone as string | null) ?? null,
+          alternate_phone: (payload.alternate_phone as string | null) ?? null,
+          billing_address: (payload.billing_address as string | null) ?? null,
+          site_address: (payload.site_address as string | null) ?? null,
+          city: (payload.city as string | null) ?? null,
+          state: (payload.state as string | null) ?? null,
+          postal_code: (payload.postal_code as string | null) ?? null,
+          country: String(payload.country ?? 'India').trim() || 'India',
+          tax_id: (payload.tax_id as string | null) ?? null,
+          notes: (payload.notes as string | null) ?? null,
+          is_active: true,
+          created_by: state.userId,
+          created_at: now,
+          updated_at: now,
+        }
+        state.customers.push(created)
+        await fulfillJson(route, 201, created)
+        return
+      }
+
+      const parts = pathname.split('/')
+      const customerId = parts[4] ?? ''
+      const action = parts[5] ?? ''
+      const idx = state.customers.findIndex(
+        (c) => c.id === customerId && c.company_id === companyId,
+      )
+      if (idx === -1) {
+        await fulfillJson(route, 404, { detail: 'Customer not found.' })
+        return
+      }
+
+      if (!action && request.method() === 'GET') {
+        await fulfillJson(route, 200, state.customers[idx])
+        return
+      }
+
+      if (!action && request.method() === 'PATCH') {
+        if (!['owner', 'admin', 'estimator'].includes(membership.role)) {
+          await fulfillJson(route, 403, {
+            detail: 'Insufficient company permissions for this action.',
+          })
+          return
+        }
+        const updates = request.postDataJSON() as Record<string, unknown>
+        const updated: MockCustomer = {
+          ...state.customers[idx],
+          ...updates,
+          company_id: companyId,
+          updated_at: new Date().toISOString(),
+        }
+        state.customers[idx] = updated
+        await fulfillJson(route, 200, updated)
+        return
+      }
+
+      if (action === 'archive' && request.method() === 'POST') {
+        if (!['owner', 'admin'].includes(membership.role)) {
+          await fulfillJson(route, 403, {
+            detail: 'Insufficient company permissions for this action.',
+          })
+          return
+        }
+        state.customers[idx] = {
+          ...state.customers[idx],
+          is_active: false,
+          updated_at: new Date().toISOString(),
+        }
+        await fulfillJson(route, 200, state.customers[idx])
+        return
+      }
+
+      if (action === 'restore' && request.method() === 'POST') {
+        if (!['owner', 'admin'].includes(membership.role)) {
+          await fulfillJson(route, 403, {
+            detail: 'Insufficient company permissions for this action.',
+          })
+          return
+        }
+        state.customers[idx] = {
+          ...state.customers[idx],
+          is_active: true,
+          updated_at: new Date().toISOString(),
+        }
+        await fulfillJson(route, 200, state.customers[idx])
         return
       }
     }

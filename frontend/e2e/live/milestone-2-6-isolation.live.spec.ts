@@ -58,7 +58,7 @@ test.describe('Milestone 2.6 Multi-Tenant Isolation E2E (Live Supabase + FastAPI
 
       await expect(
         page.getByRole('heading', { name: 'WireQuote E2E Tenant B' }),
-      ).toBeVisible({ timeout: 15_000 })
+      ).toBeVisible({ timeout: 30_000 })
       await expect(page.getByText('WireQuote E2E Primary')).toHaveCount(0)
 
       // 2. Tamper User B's localStorage with Company A ID and reload -> must stay on Tenant B
@@ -74,7 +74,7 @@ test.describe('Milestone 2.6 Multi-Tenant Isolation E2E (Live Supabase + FastAPI
       await page.reload()
       await expect(
         page.getByRole('heading', { name: 'WireQuote E2E Tenant B' }),
-      ).toBeVisible({ timeout: 15_000 })
+      ).toBeVisible({ timeout: 30_000 })
       await expect(page.getByText('WireQuote E2E Primary')).toHaveCount(0)
 
       // 3. Temporarily grant User B estimator role on Company A -> verify read-only UI on Company A
@@ -106,7 +106,7 @@ test.describe('Milestone 2.6 Multi-Tenant Isolation E2E (Live Supabase + FastAPI
 
       // Logout cleanly
       await page.getByRole('button', { name: 'Sign out' }).first().click()
-      await expect(page).toHaveURL(/\/login/)
+      await expect(page).toHaveURL(/\/login/, { timeout: 20_000 })
     } finally {
       await supabaseA
         .from('company_members')

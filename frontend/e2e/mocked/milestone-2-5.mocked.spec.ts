@@ -27,6 +27,7 @@ test.describe('Milestone 2.5 E2E (Chromium Mocked Backend/Supabase)', () => {
   test('covers full onboarding, tax-rate wheel regression, profile update, logo lifecycle, multi-company switching, and logout cleanup', async ({
     page,
   }) => {
+    test.setTimeout(60_000)
     const state = await installMockBackend(page)
 
     // 1. Login -> redirects user with 0 companies to /onboarding

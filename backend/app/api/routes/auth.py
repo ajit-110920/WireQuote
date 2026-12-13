@@ -1,5 +1,7 @@
 """Authenticated user identity and membership routes."""
 
+import asyncio
+
 from fastapi import APIRouter, Depends
 
 from app.core.security import AuthenticatedUser, get_current_user
@@ -20,13 +22,15 @@ async def read_current_user_details(
     supabase: SupabaseRestClient = Depends(get_supabase_rest_client),
 ) -> AuthMeResponse:
     """Return verified user identity, profile, and active company memberships."""
-    profile_data = await supabase.get_profile(
-        user_id=current_user.user_id,
-        access_token=current_user.access_token,
-    )
-    raw_memberships = await supabase.list_user_memberships(
-        user_id=current_user.user_id,
-        access_token=current_user.access_token,
+    profile_data, raw_memberships = await asyncio.gather(
+        supabase.get_profile(
+            user_id=current_user.user_id,
+            access_token=current_user.access_token,
+        ),
+        supabase.list_user_memberships(
+            user_id=current_user.user_id,
+            access_token=current_user.access_token,
+        ),
     )
 
     memberships: list[CompanyMembershipResponse] = []

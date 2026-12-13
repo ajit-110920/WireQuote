@@ -6,6 +6,7 @@ import re
 REPO_ROOT = Path(__file__).resolve().parents[2]
 MIGRATIONS_DIR = REPO_ROOT / "supabase" / "migrations"
 VERIFICATION_FILE = REPO_ROOT / "supabase" / "verification" / "verify_milestone_2_2.sql"
+VERIFICATION_3_1_FILE = REPO_ROOT / "supabase" / "verification" / "verify_milestone_3_1.sql"
 
 
 def test_migration_files_exist_in_order() -> None:
@@ -13,10 +14,12 @@ def test_migration_files_exist_in_order() -> None:
         "0001_initial_schema.sql",
         "0002_grants_rls_and_functions.sql",
         "0003_storage_company_assets.sql",
+        "0004_customers.sql",
     ]
     for filename in expected:
         assert (MIGRATIONS_DIR / filename).is_file(), f"Missing {filename}"
     assert VERIFICATION_FILE.is_file()
+    assert VERIFICATION_3_1_FILE.is_file()
 
 
 def test_all_public_tables_have_rls_enabled_and_explicit_grants() -> None:
@@ -49,3 +52,13 @@ def test_storage_bucket_is_private_and_tenant_scoped() -> None:
     assert "false" in storage_sql
     assert "public.is_company_member" in storage_sql
     assert "public.is_company_admin" in storage_sql
+
+
+def test_customers_migration_enforces_rls_no_delete_and_archive_guard() -> None:
+    customers_sql = (MIGRATIONS_DIR / "0004_customers.sql").read_text(encoding="utf-8")
+    assert "ALTER TABLE public.customers ENABLE ROW LEVEL SECURITY;" in customers_sql
+    assert "REVOKE ALL ON TABLE public.customers FROM PUBLIC, anon, authenticated;" in customers_sql
+    assert "GRANT SELECT, INSERT, UPDATE ON TABLE public.customers TO authenticated;" in customers_sql
+    assert "GRANT DELETE ON TABLE public.customers" not in customers_sql
+    assert "is_company_admin(OLD.company_id)" in customers_sql
+    assert "DEFAULT 'India'" in customers_sql

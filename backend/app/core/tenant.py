@@ -91,3 +91,4 @@ def require_company_roles(*allowed_roles: str) -> Callable[..., TenantContext]:
 
 
 require_company_admin = require_company_roles("owner", "admin")
+require_customer_editor = require_company_roles("owner", "admin", "estimator")

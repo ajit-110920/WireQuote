@@ -8,6 +8,7 @@ import { AccountPage } from '@/pages/AccountPage'
 import { AuthCallbackPage } from '@/pages/AuthCallbackPage'
 import { ComingSoonPage } from '@/pages/ComingSoonPage'
 import { CompanySettingsPage } from '@/pages/CompanySettingsPage'
+import { CustomersPage } from '@/pages/CustomersPage'
 import { DashboardPage } from '@/pages/DashboardPage'
 import { ForgotPasswordPage } from '@/pages/ForgotPasswordPage'
 import { HealthStatusPage } from '@/pages/HealthStatusPage'
@@ -93,10 +94,7 @@ export function AppRoutes() {
         element={
           <ProtectedRoute>
             <CompanyRequiredRoute>
-              <ComingSoonPage
-                title="Customers"
-                description="Manage contracting clients, billing contacts, and job site records scoped to your active company."
-              />
+              <CustomersPage />
             </CompanyRequiredRoute>
           </ProtectedRoute>
         }

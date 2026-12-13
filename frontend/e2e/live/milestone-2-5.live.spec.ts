@@ -29,7 +29,7 @@ test.describe('Milestone 2.5 E2E (Live Supabase + FastAPI)', () => {
   test('verifies auth, onboarding, 12% tax rate, profile edit, private logo replacement/cleanup, multi-company switching, and logout against real Supabase', async ({
     page,
   }) => {
-    test.setTimeout(120_000)
+    test.setTimeout(180_000)
     const supabase = await createAuthenticatedTestClient(liveConfig)
     let primaryCompanyId: string | null = null
     let secondaryCompanyId: string | null = null
@@ -89,15 +89,20 @@ test.describe('Milestone 2.5 E2E (Live Supabase + FastAPI)', () => {
           .limit(1)
         primaryCompanyId = createdRows?.[0]?.id ?? null
       } else {
-        await page.goto('/dashboard')
-        await expect(page).toHaveURL(/\/dashboard/, { timeout: 20_000 })
+        if (!page.url().includes('/dashboard')) {
+          await page.goto('/dashboard')
+        }
+        await expect(page).toHaveURL(/\/dashboard/, { timeout: 25_000 })
+        await expect(page.getByRole('button', { name: 'Sign out' }).first()).toBeVisible({
+          timeout: 30_000,
+        })
         const switcher = page.getByLabel('Switch company')
         if (await switcher.isVisible()) {
           await switcher.selectOption(primaryCompanyId)
         }
         await expect(
           page.getByRole('heading', { name: PRIMARY_COMPANY_NAME }),
-        ).toBeVisible({ timeout: 15_000 })
+        ).toBeVisible({ timeout: 30_000 })
       }
 
       expect(primaryCompanyId).toBeTruthy()
@@ -121,7 +126,9 @@ test.describe('Milestone 2.5 E2E (Live Supabase + FastAPI)', () => {
       })
 
       await page.reload()
-      await expect(page.getByLabel(/Phone/i)).toHaveValue('+1 555 0188')
+      await expect(page.getByLabel(/Phone/i)).toHaveValue('+1 555 0188', {
+        timeout: 25_000,
+      })
       await expect(page.getByLabel(/Default tax rate/i)).toHaveValue('12')
 
       // 5. Reject unsupported file type & > 2 MB file before storage upload
@@ -151,7 +158,7 @@ test.describe('Milestone 2.5 E2E (Live Supabase + FastAPI)', () => {
       await page.getByRole('button', { name: 'Upload Logo' }).click()
       await expect(
         page.getByText('Company logo updated in private storage.'),
-      ).toBeVisible({ timeout: 20_000 })
+      ).toBeVisible({ timeout: 35_000 })
 
       const { data: listAfterFirst, error: listErr1 } = await supabase.storage
         .from('company-assets')
@@ -166,7 +173,7 @@ test.describe('Milestone 2.5 E2E (Live Supabase + FastAPI)', () => {
       await page.getByRole('button', { name: 'Upload Logo' }).click()
       await expect(
         page.getByText('Company logo updated in private storage.'),
-      ).toBeVisible({ timeout: 20_000 })
+      ).toBeVisible({ timeout: 35_000 })
 
       const { data: listAfterSecond, error: listErr2 } = await supabase.storage
         .from('company-assets')
@@ -181,7 +188,7 @@ test.describe('Milestone 2.5 E2E (Live Supabase + FastAPI)', () => {
       // 8. Remove Logo cleanly via UI and verify bucket directory is empty
       await page.getByRole('button', { name: 'Remove Logo' }).click()
       await expect(page.getByText('Company logo removed.')).toBeVisible({
-        timeout: 15_000,
+        timeout: 35_000,
       })
 
       const { data: listAfterRemove, error: listErr3 } = await supabase.storage
@@ -236,7 +243,7 @@ test.describe('Milestone 2.5 E2E (Live Supabase + FastAPI)', () => {
 
       // 10. Logout & verify tenant state cleanup + protected route enforcement
       await page.getByRole('button', { name: 'Sign out' }).first().click()
-      await expect(page).toHaveURL(/\/login/)
+      await expect(page).toHaveURL(/\/login/, { timeout: 20_000 })
 
       const remainingStorageKey = await page.evaluate(() => {
         for (let i = 0; i < window.localStorage.length; i += 1) {

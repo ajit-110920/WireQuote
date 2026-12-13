@@ -1,12 +1,18 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   ApiError,
+  archiveCustomer,
   createCompany,
+  createCustomer,
   fetchAuthMe,
   fetchCurrentCompany,
+  fetchCustomer,
+  fetchCustomers,
   fetchHealthStatus,
   getApiBaseUrl,
+  restoreCustomer,
   updateCurrentCompany,
+  updateCustomer,
 } from '@/lib/api'
 
 describe('api client', () => {
@@ -174,6 +180,120 @@ describe('api client', () => {
           'X-Company-ID': companyId,
         }),
       }),
+    )
+  })
+
+  it('calls tenant customer endpoints with Bearer JWT, X-Company-ID, and query params', async () => {
+    const companyId = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
+    const customerId = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'
+    const customer = {
+      id: customerId,
+      company_id: companyId,
+      customer_type: 'business' as const,
+      name: 'Apex Builders',
+      business_name: 'Apex Builders Pvt Ltd',
+      contact_person: 'Rohan',
+      email: 'rohan@apex.test',
+      phone: '+91 9876543210',
+      alternate_phone: null,
+      billing_address: '12 MG Road',
+      site_address: 'Plot 7, Indiranagar',
+      city: 'Bengaluru',
+      state: 'Karnataka',
+      postal_code: '560001',
+      country: 'India',
+      tax_id: '29ABCDE1234F1Z5',
+      notes: 'Main panel upgrade',
+      is_active: true,
+      created_by: '11111111-1111-1111-1111-111111111111',
+      created_at: '2026-12-10T00:00:00Z',
+      updated_at: '2026-12-10T00:00:00Z',
+    }
+
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          items: [customer],
+          total: 1,
+          page: 2,
+          page_size: 10,
+          total_pages: 1,
+        }),
+      })
+      .mockResolvedValueOnce({ ok: true, json: async () => customer })
+      .mockResolvedValueOnce({ ok: true, json: async () => customer })
+      .mockResolvedValueOnce({ ok: true, json: async () => customer })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ ...customer, is_active: false }),
+      })
+      .mockResolvedValueOnce({ ok: true, json: async () => customer })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const listed = await fetchCustomers('jwt-token', companyId, {
+      page: 2,
+      pageSize: 10,
+      search: 'Apex',
+      status: 'active',
+      customerType: 'business',
+      sortBy: 'name',
+      sortDir: 'asc',
+    })
+    expect(listed.items).toHaveLength(1)
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      'http://127.0.0.1:8000/api/v1/customers?page=2&page_size=10&search=Apex&status=active&customer_type=business&sort_by=name&sort_dir=asc',
+      expect.objectContaining({
+        method: 'GET',
+        headers: expect.objectContaining({
+          Authorization: 'Bearer jwt-token',
+          'X-Company-ID': companyId,
+        }),
+      }),
+    )
+
+    await fetchCustomer('jwt-token', companyId, customerId)
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      `http://127.0.0.1:8000/api/v1/customers/${customerId}`,
+      expect.objectContaining({ method: 'GET' }),
+    )
+
+    await createCustomer('jwt-token', companyId, {
+      customer_type: 'business',
+      name: 'Apex Builders',
+      business_name: 'Apex Builders Pvt Ltd',
+      country: 'India',
+    })
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      3,
+      'http://127.0.0.1:8000/api/v1/customers',
+      expect.objectContaining({ method: 'POST' }),
+    )
+
+    await updateCustomer('jwt-token', companyId, customerId, { city: 'Mysuru' })
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      4,
+      `http://127.0.0.1:8000/api/v1/customers/${customerId}`,
+      expect.objectContaining({ method: 'PATCH' }),
+    )
+
+    const archived = await archiveCustomer('jwt-token', companyId, customerId)
+    expect(archived.is_active).toBe(false)
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      5,
+      `http://127.0.0.1:8000/api/v1/customers/${customerId}/archive`,
+      expect.objectContaining({ method: 'POST' }),
+    )
+
+    const restored = await restoreCustomer('jwt-token', companyId, customerId)
+    expect(restored.is_active).toBe(true)
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      6,
+      `http://127.0.0.1:8000/api/v1/customers/${customerId}/restore`,
+      expect.objectContaining({ method: 'POST' }),
     )
   })
 })

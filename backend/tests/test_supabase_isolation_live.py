@@ -156,7 +156,10 @@ def test_live_supabase_cross_tenant_rbac_storage_and_safeguards() -> None:
     app = create_app(settings=settings)
     api_client = TestClient(app)
 
-    with httpx2.Client(timeout=15.0) as http:
+    with httpx2.Client(
+        timeout=60.0,
+        transport=httpx2.HTTPTransport(retries=2),
+    ) as http:
         token_a, user_a_id = _supabase_sign_in(
             http,
             settings,
@@ -618,7 +621,10 @@ def test_live_authenticated_user_without_company_membership_is_blocked_from_tena
     app = create_app(settings=settings)
     api_client = TestClient(app)
 
-    with httpx2.Client(timeout=15.0) as http:
+    with httpx2.Client(
+        timeout=60.0,
+        transport=httpx2.HTTPTransport(retries=2),
+    ) as http:
         token_c, _ = _supabase_sign_in(
             http,
             settings,

@@ -1,13 +1,14 @@
 """Supabase JWT verification and FastAPI authentication dependencies."""
 
 from functools import lru_cache
+import time
 from typing import Any
 from uuid import UUID
 
 import jwt
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from jwt import InvalidTokenError, PyJWKClient, PyJWKClientError
+from jwt import InvalidTokenError, PyJWKClient, PyJWKClientConnectionError, PyJWKClientError
 from pydantic import BaseModel, Field
 
 from app.core.config import Settings, get_settings
@@ -30,7 +31,7 @@ class AuthenticatedUser(BaseModel):
 @lru_cache(maxsize=4)
 def _get_jwk_client(jwks_url: str) -> PyJWKClient:
     """Return a cached PyJWKClient for the given Supabase JWKS endpoint."""
-    return PyJWKClient(jwks_url, cache_keys=True, lifespan=300, timeout=5)
+    return PyJWKClient(jwks_url, cache_keys=True, lifespan=300, timeout=30)
 
 
 class SupabaseJWTVerifier:
@@ -74,10 +75,24 @@ class SupabaseJWTVerifier:
 
         if alg in ALLOWED_ASYMMETRIC_ALGS:
             client = self._jwk_client or _get_jwk_client(jwks_url)
-            try:
-                signing_key = client.get_signing_key_from_jwt(token).key
-            except (PyJWKClientError, InvalidTokenError) as exc:
-                raise self._unauthorized("Invalid authentication token signature.") from exc
+            signing_key = None
+            last_conn_error: PyJWKClientConnectionError | None = None
+            for attempt in range(3):
+                try:
+                    signing_key = client.get_signing_key_from_jwt(token).key
+                    last_conn_error = None
+                    break
+                except PyJWKClientConnectionError as exc:
+                    last_conn_error = exc
+                    if attempt < 2:
+                        time.sleep(1.0)
+                except (PyJWKClientError, InvalidTokenError) as exc:
+                    raise self._unauthorized("Invalid authentication token signature.") from exc
+            if last_conn_error is not None or signing_key is None:
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="Unable to reach authentication signing keys.",
+                ) from last_conn_error
             allowed_algs = [alg]
         elif (
             alg == "HS256"

@@ -6,22 +6,28 @@ import { Card } from '@/components/ui/Card'
 import { useAuth } from '@/context/auth-context'
 import { useTenant } from '@/context/tenant-context'
 
-const UPCOMING_MODULES = [
-  {
-    to: '/quotations',
-    title: 'Quotations',
-    description:
-      'AI-assisted electrical estimating, revision history, and PDF/Word export.',
-  },
+const WORKSPACE_MODULES = [
   {
     to: '/customers',
     title: 'Customers',
+    status: 'Active' as const,
+    cta: 'Open Customers',
     description:
       'Manage builders, commercial clients, and project site contacts per company.',
   },
   {
+    to: '/quotations',
+    title: 'Quotations',
+    status: 'Coming Soon' as const,
+    cta: 'View module status',
+    description:
+      'AI-assisted electrical estimating, revision history, and PDF/Word export.',
+  },
+  {
     to: '/products',
     title: 'Products & Materials',
+    status: 'Coming Soon' as const,
+    cta: 'View module status',
     description:
       'Company-specific electrical work items, cable/switchgear catalogs, and historical rates.',
   },
@@ -153,24 +159,30 @@ export function DashboardPage() {
         <section className="space-y-3">
           <div>
             <h2 className="text-base font-semibold text-slate-900">
-              Upcoming Modules
+              Workspace Modules
             </h2>
             <p className="text-sm text-slate-600">
-              Quotation automation and catalog modules will appear here as future
-              milestones are implemented.
+              Access active company tools and preview upcoming quotation and
+              catalog modules.
             </p>
           </div>
 
           <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-            {UPCOMING_MODULES.map((mod) => (
+            {WORKSPACE_MODULES.map((mod) => (
               <Card key={mod.to} className="p-5 flex flex-col justify-between gap-4">
                 <div className="space-y-2">
                   <div className="flex items-center justify-between gap-2">
                     <h3 className="text-sm font-semibold text-slate-900">
                       {mod.title}
                     </h3>
-                    <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-900">
-                      Coming Soon
+                    <span
+                      className={
+                        mod.status === 'Active'
+                          ? 'rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold text-emerald-900'
+                          : 'rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-900'
+                      }
+                    >
+                      {mod.status}
                     </span>
                   </div>
                   <p className="text-xs text-slate-600 leading-relaxed">
@@ -182,7 +194,7 @@ export function DashboardPage() {
                   to={mod.to}
                   className="text-xs font-medium text-slate-700 underline underline-offset-4 hover:text-slate-900"
                 >
-                  View module status
+                  {mod.cta}
                 </Link>
               </Card>
             ))}
