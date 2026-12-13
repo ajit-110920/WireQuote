@@ -12,6 +12,21 @@ import type {
   CustomerUpdatePayload,
 } from '@/types/customer'
 import type { HealthStatus } from '@/types/health'
+import type {
+  BootstrapDefaultsResponse,
+  MaterialCategoryPayload,
+  MaterialCategoryResponse,
+  MaterialImportConfirmPayload,
+  MaterialImportConfirmResponse,
+  MaterialImportPreviewResponse,
+  MaterialListParams,
+  MaterialListResponse,
+  MaterialPayload,
+  MaterialResponse,
+  MaterialStatusFilter,
+  MaterialUnitPayload,
+  MaterialUnitResponse,
+} from '@/types/material'
 
 const DEFAULT_API_BASE_URL = 'http://127.0.0.1:8000'
 
@@ -290,5 +305,393 @@ export async function restoreCustomer(
       fallbackError: 'Failed to restore customer',
       signal,
     },
+  )
+}
+
+async function downloadAuthenticatedBlob(
+  path: string,
+  accessToken: string,
+  companyId: string,
+  defaultFilename: string,
+  fallbackError: string,
+): Promise<void> {
+  const response = await fetch(`${getApiBaseUrl()}${path}`, {
+    method: 'GET',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      'X-Company-ID': companyId,
+    },
+  })
+
+  if (!response.ok) {
+    const message = await extractErrorMessage(response, fallbackError)
+    throw new ApiError(response.status, message)
+  }
+
+  const blob = await response.blob()
+  const disposition = response.headers.get('Content-Disposition') ?? ''
+  const match = disposition.match(/filename="?([^"]+)"?/i)
+  const filename = match?.[1] || defaultFilename
+
+  const objectUrl = URL.createObjectURL(blob)
+  try {
+    const link = document.createElement('a')
+    link.href = objectUrl
+    link.download = filename
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+  } finally {
+    URL.revokeObjectURL(objectUrl)
+  }
+}
+
+export async function fetchMaterialCategories(
+  accessToken: string,
+  companyId: string,
+  status: MaterialStatusFilter = 'active',
+  signal?: AbortSignal,
+): Promise<MaterialCategoryResponse[]> {
+  return requestJson<MaterialCategoryResponse[]>(
+    `/api/v1/materials/categories?status=${encodeURIComponent(status)}`,
+    {
+      method: 'GET',
+      accessToken,
+      companyId,
+      fallbackError: 'Failed to load material categories',
+      signal,
+    },
+  )
+}
+
+export async function createMaterialCategory(
+  accessToken: string,
+  companyId: string,
+  payload: MaterialCategoryPayload,
+): Promise<MaterialCategoryResponse> {
+  return requestJson<MaterialCategoryResponse>('/api/v1/materials/categories', {
+    method: 'POST',
+    accessToken,
+    companyId,
+    body: payload,
+    fallbackError: 'Failed to create material category',
+  })
+}
+
+export async function updateMaterialCategory(
+  accessToken: string,
+  companyId: string,
+  categoryId: string,
+  payload: Partial<MaterialCategoryPayload>,
+): Promise<MaterialCategoryResponse> {
+  return requestJson<MaterialCategoryResponse>(
+    `/api/v1/materials/categories/${encodeURIComponent(categoryId)}`,
+    {
+      method: 'PATCH',
+      accessToken,
+      companyId,
+      body: payload,
+      fallbackError: 'Failed to update material category',
+    },
+  )
+}
+
+export async function archiveMaterialCategory(
+  accessToken: string,
+  companyId: string,
+  categoryId: string,
+): Promise<MaterialCategoryResponse> {
+  return requestJson<MaterialCategoryResponse>(
+    `/api/v1/materials/categories/${encodeURIComponent(categoryId)}/archive`,
+    {
+      method: 'POST',
+      accessToken,
+      companyId,
+      fallbackError: 'Failed to archive material category',
+    },
+  )
+}
+
+export async function restoreMaterialCategory(
+  accessToken: string,
+  companyId: string,
+  categoryId: string,
+): Promise<MaterialCategoryResponse> {
+  return requestJson<MaterialCategoryResponse>(
+    `/api/v1/materials/categories/${encodeURIComponent(categoryId)}/restore`,
+    {
+      method: 'POST',
+      accessToken,
+      companyId,
+      fallbackError: 'Failed to restore material category',
+    },
+  )
+}
+
+export async function fetchMaterialUnits(
+  accessToken: string,
+  companyId: string,
+  status: MaterialStatusFilter = 'active',
+  signal?: AbortSignal,
+): Promise<MaterialUnitResponse[]> {
+  return requestJson<MaterialUnitResponse[]>(
+    `/api/v1/materials/units?status=${encodeURIComponent(status)}`,
+    {
+      method: 'GET',
+      accessToken,
+      companyId,
+      fallbackError: 'Failed to load material units',
+      signal,
+    },
+  )
+}
+
+export async function createMaterialUnit(
+  accessToken: string,
+  companyId: string,
+  payload: MaterialUnitPayload,
+): Promise<MaterialUnitResponse> {
+  return requestJson<MaterialUnitResponse>('/api/v1/materials/units', {
+    method: 'POST',
+    accessToken,
+    companyId,
+    body: payload,
+    fallbackError: 'Failed to create material unit',
+  })
+}
+
+export async function updateMaterialUnit(
+  accessToken: string,
+  companyId: string,
+  unitId: string,
+  payload: Partial<MaterialUnitPayload>,
+): Promise<MaterialUnitResponse> {
+  return requestJson<MaterialUnitResponse>(
+    `/api/v1/materials/units/${encodeURIComponent(unitId)}`,
+    {
+      method: 'PATCH',
+      accessToken,
+      companyId,
+      body: payload,
+      fallbackError: 'Failed to update material unit',
+    },
+  )
+}
+
+export async function archiveMaterialUnit(
+  accessToken: string,
+  companyId: string,
+  unitId: string,
+): Promise<MaterialUnitResponse> {
+  return requestJson<MaterialUnitResponse>(
+    `/api/v1/materials/units/${encodeURIComponent(unitId)}/archive`,
+    {
+      method: 'POST',
+      accessToken,
+      companyId,
+      fallbackError: 'Failed to archive material unit',
+    },
+  )
+}
+
+export async function restoreMaterialUnit(
+  accessToken: string,
+  companyId: string,
+  unitId: string,
+): Promise<MaterialUnitResponse> {
+  return requestJson<MaterialUnitResponse>(
+    `/api/v1/materials/units/${encodeURIComponent(unitId)}/restore`,
+    {
+      method: 'POST',
+      accessToken,
+      companyId,
+      fallbackError: 'Failed to restore material unit',
+    },
+  )
+}
+
+export async function bootstrapMaterialDefaults(
+  accessToken: string,
+  companyId: string,
+): Promise<BootstrapDefaultsResponse> {
+  return requestJson<BootstrapDefaultsResponse>(
+    '/api/v1/materials/bootstrap-defaults',
+    {
+      method: 'POST',
+      accessToken,
+      companyId,
+      fallbackError: 'Failed to initialize starter categories and units',
+    },
+  )
+}
+
+export async function fetchMaterials(
+  accessToken: string,
+  companyId: string,
+  params: MaterialListParams = {},
+  signal?: AbortSignal,
+): Promise<MaterialListResponse> {
+  const query = new URLSearchParams()
+  if (params.page) query.set('page', String(params.page))
+  if (params.pageSize) query.set('page_size', String(params.pageSize))
+  if (params.search && params.search.trim()) {
+    query.set('search', params.search.trim())
+  }
+  if (params.categoryId) query.set('category_id', params.categoryId)
+  if (params.brand) query.set('brand', params.brand)
+  if (params.status) query.set('status', params.status)
+  if (params.sortBy) query.set('sort_by', params.sortBy)
+  if (params.sortDir) query.set('sort_dir', params.sortDir)
+
+  const qs = query.toString()
+  return requestJson<MaterialListResponse>(
+    `/api/v1/materials${qs ? `?${qs}` : ''}`,
+    {
+      method: 'GET',
+      accessToken,
+      companyId,
+      fallbackError: 'Failed to load materials',
+      signal,
+    },
+  )
+}
+
+export async function createMaterial(
+  accessToken: string,
+  companyId: string,
+  payload: MaterialPayload,
+): Promise<MaterialResponse> {
+  return requestJson<MaterialResponse>('/api/v1/materials', {
+    method: 'POST',
+    accessToken,
+    companyId,
+    body: payload,
+    fallbackError: 'Failed to create material',
+  })
+}
+
+export async function updateMaterial(
+  accessToken: string,
+  companyId: string,
+  materialId: string,
+  payload: Partial<MaterialPayload>,
+): Promise<MaterialResponse> {
+  return requestJson<MaterialResponse>(
+    `/api/v1/materials/${encodeURIComponent(materialId)}`,
+    {
+      method: 'PATCH',
+      accessToken,
+      companyId,
+      body: payload,
+      fallbackError: 'Failed to update material',
+    },
+  )
+}
+
+export async function archiveMaterial(
+  accessToken: string,
+  companyId: string,
+  materialId: string,
+): Promise<MaterialResponse> {
+  return requestJson<MaterialResponse>(
+    `/api/v1/materials/${encodeURIComponent(materialId)}/archive`,
+    {
+      method: 'POST',
+      accessToken,
+      companyId,
+      fallbackError: 'Failed to archive material',
+    },
+  )
+}
+
+export async function restoreMaterial(
+  accessToken: string,
+  companyId: string,
+  materialId: string,
+): Promise<MaterialResponse> {
+  return requestJson<MaterialResponse>(
+    `/api/v1/materials/${encodeURIComponent(materialId)}/restore`,
+    {
+      method: 'POST',
+      accessToken,
+      companyId,
+      fallbackError: 'Failed to restore material',
+    },
+  )
+}
+
+export async function downloadMaterialTemplate(
+  accessToken: string,
+  companyId: string,
+): Promise<void> {
+  return downloadAuthenticatedBlob(
+    '/api/v1/materials/import/template',
+    accessToken,
+    companyId,
+    'wirequote-materials-template.xlsx',
+    'Failed to download import template',
+  )
+}
+
+export async function previewMaterialsImport(
+  accessToken: string,
+  companyId: string,
+  file: File,
+): Promise<MaterialImportPreviewResponse> {
+  const formData = new FormData()
+  formData.append('file', file)
+
+  const response = await fetch(
+    `${getApiBaseUrl()}/api/v1/materials/import/preview`,
+    {
+      method: 'POST',
+      headers: {
+        Accept: 'application/json',
+        Authorization: `Bearer ${accessToken}`,
+        'X-Company-ID': companyId,
+      },
+      body: formData,
+    },
+  )
+
+  if (!response.ok) {
+    const message = await extractErrorMessage(
+      response,
+      'Failed to preview Excel import',
+    )
+    throw new ApiError(response.status, message)
+  }
+
+  return (await response.json()) as MaterialImportPreviewResponse
+}
+
+export async function confirmMaterialsImport(
+  accessToken: string,
+  companyId: string,
+  payload: MaterialImportConfirmPayload,
+): Promise<MaterialImportConfirmResponse> {
+  return requestJson<MaterialImportConfirmResponse>(
+    '/api/v1/materials/import/confirm',
+    {
+      method: 'POST',
+      accessToken,
+      companyId,
+      body: payload,
+      fallbackError: 'Failed to confirm Excel import',
+    },
+  )
+}
+
+export async function exportMaterialsExcel(
+  accessToken: string,
+  companyId: string,
+  status: MaterialStatusFilter = 'active',
+): Promise<void> {
+  return downloadAuthenticatedBlob(
+    `/api/v1/materials/export?status=${encodeURIComponent(status)}`,
+    accessToken,
+    companyId,
+    'wirequote-materials-export.xlsx',
+    'Failed to export materials catalogue',
   )
 }

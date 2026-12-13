@@ -19,7 +19,6 @@ const NAV_ITEMS: NavItem[] = [
   {
     to: '/products',
     label: 'Products & Materials',
-    comingSoon: true,
     shortLabel: 'P',
   },
   { to: '/settings/company', label: 'Company Settings', shortLabel: 'S' },

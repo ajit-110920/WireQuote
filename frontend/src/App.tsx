@@ -14,6 +14,7 @@ import { ForgotPasswordPage } from '@/pages/ForgotPasswordPage'
 import { HealthStatusPage } from '@/pages/HealthStatusPage'
 import { LoginPage } from '@/pages/LoginPage'
 import { OnboardingPage } from '@/pages/OnboardingPage'
+import { ProductsPage } from '@/pages/ProductsPage'
 import { RegisterPage } from '@/pages/RegisterPage'
 import { ResetPasswordPage } from '@/pages/ResetPasswordPage'
 
@@ -104,10 +105,7 @@ export function AppRoutes() {
         element={
           <ProtectedRoute>
             <CompanyRequiredRoute>
-              <ComingSoonPage
-                title="Products & Materials"
-                description="Maintain company-specific electrical work items, material pricing, and historical labor rates."
-              />
+              <ProductsPage />
             </CompanyRequiredRoute>
           </ProtectedRoute>
         }

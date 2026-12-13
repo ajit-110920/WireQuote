@@ -298,3 +298,52 @@
 - **Windows Vitest Worker Configuration:** `frontend/vitest.config.ts` uses `pool: 'vmThreads'` and `maxWorkers: 2` to prevent parallel Windows `jsdom` environment startup CPU contention across the 8 test files.
 - **Permanent Customer Deletion Restriction (Intentional Security Design):** `public.customers` intentionally withholds `DELETE` grants and policies; live verification tests reuse dedicated named test records on `WireQuote E2E Primary` and normalize/restore state on exit.
 - Stopping here before **Milestone 3.2** pending user approval.
+
+---
+
+### Milestone 3.2: Products & Materials Catalogue
+
+**Status:** Completed (Live Verified)
+**Date:** 2026-12-13
+
+#### Completed Tasks
+
+1. **Database Schema, Purchase-Cost Confidentiality & Triggers (`supabase/migrations/0005_materials_catalogue.sql`, `supabase/verification/verify_milestone_3_2.sql`)**
+   - Created tenant-scoped `public.material_categories`, `public.material_units`, `public.materials`, and separated confidential `public.material_costs` (PostgreSQL `numeric(12,2)` prices and `numeric(5,2)` GST rates).
+   - Enforced same-company integrity via composite unique keys `(company_id, id)` and composite foreign keys (`fk_materials_company_category`, `fk_materials_company_unit`, `fk_material_costs_company_material`) rejecting cross-company references.
+   - Separated `public.material_costs` with strict RLS (`is_company_admin(company_id)`) so `estimator` and `viewer` roles cannot read or write `purchase_price` via FastAPI, direct PostgREST queries, or embedded joins (`materials?select=*,material_costs(*)`).
+   - Configured `can_edit_company_materials(uuid)`, `guard_material_metadata_changes()`, `guard_material_cost_changes()`, `seed_default_material_catalog_metadata(uuid)`, and transactional `import_materials_batch(uuid, jsonb)` (`SECURITY DEFINER SET search_path = ''`), withholding all `DELETE` grants/policies.
+   - Applied `0005_materials_catalogue.sql` in Supabase Dashboard SQL Editor and fixed Part A/Part B in `supabase/verification/verify_milestone_3_2.sql`:
+     - Part A: resolved `ORDER BY table_name::text` alias error in check A3 (`conrelid::regclass::text AS table_name`) and aligned check A4 grants query with `information_schema.role_table_grants`.
+     - Part B: updated synthetic test initialization to create companies and initial owners through `public.create_company_with_owner(...)` under `SET LOCAL ROLE authenticated` + JWT claims so `guard_company_member_changes()` passes without modifying triggers or weakening RLS. Both Part A and Part B executed cleanly in Supabase.
+2. **Backend FastAPI Materials API, Bulk Excel Engine & Reliability Fixes**
+   - Implemented material CRUD, archive/restore, category/unit management, optional starter metadata bootstrap (zero fabricated materials), search/filtering/sorting/pagination, `.xlsx` template download, import preview/confirm, and role-filtered `.xlsx` export (`backend/app/api/routes/materials.py`, `backend/app/schemas/material.py`, `backend/app/services/material_excel.py`, `backend/app/core/tenant.py`).
+   - Enforced strict `Decimal` pricing validation, spreadsheet formula-injection neutralization (`'=` / `'+'` / `'-'` / `'@'` / tab / CR), file-size (`2 MB`), row-count (`500`), and zip-bomb (`20 MB` uncompressed / `200` entries) limits, server-side import confirmation revalidation, and no-overwrite duplicate detection.
+   - Hardened `backend/app/services/supabase_rest.py` and `backend/app/api/routes/materials.py`:
+     - `_NullCookieJar` implements `set_cookie`, `extract_cookies`, and `add_cookie_header` no-ops on pooled per-loop `httpx2.AsyncClient` instances to guarantee zero cross-user cookie/auth leakage.
+     - `SupabaseRestClient.aclose_all()` closes only clients bound to the active loop and prunes already-closed loops instead of raising `RuntimeError: Event loop is closed`.
+     - Added per-`(loop, company_id)` locking on `/api/v1/materials/import/confirm` so concurrent import requests revalidate safely without duplicate writes.
+     - Enforced a 600-second overall deadline with safe child process-tree termination in `scripts/run-all-tests.ps1`.
+3. **Frontend Products & Materials UI**
+   - Implemented `frontend/src/pages/ProductsPage.tsx`, `frontend/src/components/materials/{MaterialFormModal,MaterialDetailModal,MaterialImportModal}.tsx`, `frontend/src/types/material.ts`, and `frontend/src/lib/api.ts` material/category/unit/Excel methods.
+   - Updated `App.tsx`, `DashboardLayout.tsx`, and `DashboardPage.tsx` (`Quotations` remains `Coming Soon`; no fabricated data). Keyed `ProductsWorkspace` by `activeCompanyId` with `AbortController` cleanup to prevent stale data on company switch or logout.
+4. **Automated & Live Verification Suites**
+   - Added `backend/tests/test_materials_api.py` (7 offline tests including zip-bomb/malformed/oversized rejection, confirm revalidation, concurrent import attempts, and concurrent HTTP auth isolation), `backend/tests/test_materials_live.py` (`@pytest.mark.live_supabase`), migration checks in `backend/tests/test_migrations.py`, `frontend/src/lib/api.test.ts` material tests, `frontend/src/pages/ProductsPage.test.tsx` (3 tests), `frontend/e2e/mocked/milestone-3-2-materials.mocked.spec.ts` (2 tests), and `frontend/e2e/live/milestone-3-2-materials.live.spec.ts` (1 live test).
+
+#### Final Regression & Live Verification Results (`.\scripts\run-all-tests.ps1 -IncludeLiveE2E`)
+
+- **Total Run Duration:** `384.7s` (`6m 26s`, exit code `0`, enforced under `600s` overall deadline)
+- **Backend `pytest`**: **45 passed, 0 failed, 0 skipped** (`66.55s` — 41 offline unit/API/security/migration tests + 4 `@pytest.mark.live_supabase` suites)
+- **Frontend Lint (`oxlint`)**: **0 warnings, 0 errors** (68 files checked in `401ms`)
+- **Frontend Unit/Integration (`vitest run`)**: **9 test files passed, 41 tests passed, 0 failed, 0 skipped** (`14.22s`)
+- **Frontend Production Build (`tsc -b && vite build`)**: **Succeeded** (`1.25s`, 103 modules transformed)
+- **Playwright Chromium E2E (`npm run test:e2e`)**: **13 passed, 0 failed, 0 skipped, 0 blocked** (`4.8m`)
+  - `chromium-mocked`: **8 passed** (`5.2s`, `46.2s`, `18.2s`, `12.6s`, `1.7s`, `13.8s`, `2.1s`, `46.1s`)
+  - `chromium-live`: **5 passed** (`23.9s`, `9.3s`, `3.4s`, `15.1s`, `29.0s`)
+- **Total Automated Tests Passed:** **99 passed (0 failed, 0 skipped, 0 blocked)**
+- **Git Exclusion & Credential Safety**: Confirmed `.env`, `backend/.env`, `frontend/.env`, and `frontend/.env.e2e` remain excluded via `.gitignore`; zero credentials or `service_role` keys committed or used.
+
+#### Configuration Notes & Non-Blocking Advisories
+
+- **Vite Bundle-Size Advisory (Non-blocking):** Production build outputs `dist/assets/index-CltQSmAn.js` at `620.73 kB` (`168.71 kB` gzip), above Vite's `500 kB` chunk advisory threshold; route-based code splitting can be introduced in a future optimization pass.
+- Stopping here before **Milestone 3.3** pending user approval.

@@ -41,6 +41,7 @@ const backendPython = path.resolve(
 
 export default defineConfig({
   testDir: './e2e',
+  globalTimeout: 540_000,
   fullyParallel: false,
   forbidOnly: Boolean(process.env.CI),
   retries: 0,

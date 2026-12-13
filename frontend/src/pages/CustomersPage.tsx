@@ -586,7 +586,9 @@ function CustomersWorkspace({
 
 export function CustomersPage() {
   const { session } = useAuth()
-  const { activeCompanyId, activeCompany, activeRole } = useTenant()
+  const { activeCompanyId, activeCompany, activeMembership, activeRole } =
+    useTenant()
+  const resolvedCompany = activeCompany ?? activeMembership?.company ?? null
 
   const canEdit =
     activeRole === 'owner' ||
@@ -597,11 +599,11 @@ export function CustomersPage() {
 
   return (
     <DashboardLayout>
-      {activeCompanyId && activeCompany ? (
+      {activeCompanyId && resolvedCompany ? (
         <CustomersWorkspace
           key={activeCompanyId}
           companyId={activeCompanyId}
-          companyName={activeCompany.name}
+          companyName={resolvedCompany.name}
           accessToken={session?.access_token ?? null}
           canEdit={canEdit}
           canArchive={canArchive}

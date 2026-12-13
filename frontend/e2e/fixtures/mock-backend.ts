@@ -53,6 +53,49 @@ export interface MockCustomer {
   updated_at: string
 }
 
+export interface MockMaterialCategory {
+  id: string
+  company_id: string
+  name: string
+  description: string | null
+  is_active: boolean
+  created_by: string
+  created_at: string
+  updated_at: string
+}
+
+export interface MockMaterialUnit {
+  id: string
+  company_id: string
+  name: string
+  symbol: string
+  is_active: boolean
+  created_by: string
+  created_at: string
+  updated_at: string
+}
+
+export interface MockMaterial {
+  id: string
+  company_id: string
+  category_id: string | null
+  unit_id: string | null
+  name: string
+  material_code: string | null
+  brand: string | null
+  model_number: string | null
+  specifications: string | null
+  description: string | null
+  purchase_price: string | null
+  selling_price: string
+  gst_rate: string
+  hsn_code: string | null
+  is_active: boolean
+  created_by: string
+  created_at: string
+  updated_at: string
+}
+
 export interface MockBackendState {
   userId: string
   email: string
@@ -61,6 +104,9 @@ export interface MockBackendState {
   companies: Map<string, MockCompany>
   memberships: MockMembership[]
   customers: MockCustomer[]
+  materialCategories: MockMaterialCategory[]
+  materialUnits: MockMaterialUnit[]
+  materials: MockMaterial[]
   storageObjects: Map<string, Buffer>
   deletedStoragePaths: string[]
   lastCompanyHeaders: string[]
@@ -93,6 +139,9 @@ export async function installMockBackend(
   const accessToken = createUnsignedTestJwt(userId, email)
   let companySeq = 0
   let customerSeq = 0
+  let categorySeq = 0
+  let unitSeq = 0
+  let materialSeq = 0
 
   const state: MockBackendState = {
     userId,
@@ -102,6 +151,9 @@ export async function installMockBackend(
     companies: new Map(),
     memberships: [],
     customers: [],
+    materialCategories: [],
+    materialUnits: [],
+    materials: [],
     storageObjects: new Map(),
     deletedStoragePaths: [],
     lastCompanyHeaders: [],
@@ -589,6 +641,550 @@ export async function installMockBackend(
           updated_at: new Date().toISOString(),
         }
         await fulfillJson(route, 200, state.customers[idx])
+        return
+      }
+    }
+
+    if (
+      pathname === '/api/v1/materials' ||
+      pathname.startsWith('/api/v1/materials/')
+    ) {
+      const companyId = request.headers()['x-company-id']
+      if (!companyId) {
+        await fulfillJson(route, 400, { detail: 'X-Company-ID required' })
+        return
+      }
+      state.lastCompanyHeaders.push(companyId)
+      const membership = state.memberships.find(
+        (m) => m.company_id === companyId && m.is_active,
+      )
+      const company = state.companies.get(companyId)
+      if (!membership || !company) {
+        await fulfillJson(route, 403, {
+          detail: 'You do not have access to the requested company.',
+        })
+        return
+      }
+      const canManageCost = ['owner', 'admin'].includes(membership.role)
+      const canEdit = ['owner', 'admin', 'estimator'].includes(membership.role)
+      const serializeMaterial = (m: MockMaterial) => {
+        const cat = state.materialCategories.find((c) => c.id === m.category_id)
+        const unit = state.materialUnits.find((u) => u.id === m.unit_id)
+        const base = {
+          id: m.id,
+          company_id: m.company_id,
+          category_id: m.category_id,
+          category_name: cat?.name ?? null,
+          unit_id: m.unit_id,
+          unit_name: unit?.name ?? null,
+          unit_symbol: unit?.symbol ?? null,
+          name: m.name,
+          material_code: m.material_code,
+          brand: m.brand,
+          model_number: m.model_number,
+          specifications: m.specifications,
+          description: m.description,
+          selling_price: m.selling_price,
+          gst_rate: m.gst_rate,
+          hsn_code: m.hsn_code,
+          is_active: m.is_active,
+          created_by: m.created_by,
+          created_at: m.created_at,
+          updated_at: m.updated_at,
+        }
+        return canManageCost ? { ...base, purchase_price: m.purchase_price } : base
+      }
+
+      if (pathname === '/api/v1/materials/bootstrap-defaults' && request.method() === 'POST') {
+        if (!canEdit) {
+          await fulfillJson(route, 403, { detail: 'Insufficient permissions.' })
+          return
+        }
+        const now = new Date().toISOString()
+        let catAdded = 0
+        for (const name of ['Cables & Wires', 'Switchgear & MCBs']) {
+          if (!state.materialCategories.some((c) => c.company_id === companyId && c.name === name)) {
+            categorySeq += 1
+            state.materialCategories.push({
+              id: `dddddddd-0000-0000-0000-${String(categorySeq).padStart(12, '0')}`,
+              company_id: companyId,
+              name,
+              description: null,
+              is_active: true,
+              created_by: state.userId,
+              created_at: now,
+              updated_at: now,
+            })
+            catAdded += 1
+          }
+        }
+        let unitAdded = 0
+        for (const [name, symbol] of [
+          ['Piece', 'pcs'],
+          ['Meter', 'm'],
+        ] as const) {
+          if (!state.materialUnits.some((u) => u.company_id === companyId && u.symbol === symbol)) {
+            unitSeq += 1
+            state.materialUnits.push({
+              id: `eeeeeeee-0000-0000-0000-${String(unitSeq).padStart(12, '0')}`,
+              company_id: companyId,
+              name,
+              symbol,
+              is_active: true,
+              created_by: state.userId,
+              created_at: now,
+              updated_at: now,
+            })
+            unitAdded += 1
+          }
+        }
+        await fulfillJson(route, 200, { categories_added: catAdded, units_added: unitAdded })
+        return
+      }
+
+      if (pathname === '/api/v1/materials/categories') {
+        if (request.method() === 'GET') {
+          const st = url.searchParams.get('status') ?? 'active'
+          const rows = state.materialCategories.filter(
+            (c) =>
+              c.company_id === companyId &&
+              (st === 'all' || (st === 'active' ? c.is_active : !c.is_active)),
+          )
+          await fulfillJson(route, 200, rows)
+          return
+        }
+        if (request.method() === 'POST') {
+          if (!canEdit) {
+            await fulfillJson(route, 403, { detail: 'Insufficient permissions.' })
+            return
+          }
+          const body = request.postDataJSON() as Record<string, unknown>
+          categorySeq += 1
+          const now = new Date().toISOString()
+          const cat: MockMaterialCategory = {
+            id: `dddddddd-0000-0000-0000-${String(categorySeq).padStart(12, '0')}`,
+            company_id: companyId,
+            name: String(body.name ?? '').trim(),
+            description: (body.description as string | null) ?? null,
+            is_active: true,
+            created_by: state.userId,
+            created_at: now,
+            updated_at: now,
+          }
+          state.materialCategories.push(cat)
+          await fulfillJson(route, 201, cat)
+          return
+        }
+      }
+
+      if (pathname.startsWith('/api/v1/materials/categories/')) {
+        const parts = pathname.split('/')
+        const catId = parts[5] ?? ''
+        const action = parts[6] ?? ''
+        const idx = state.materialCategories.findIndex(
+          (c) => c.id === catId && c.company_id === companyId,
+        )
+        if (idx === -1) {
+          await fulfillJson(route, 404, { detail: 'Category not found.' })
+          return
+        }
+        if (!action && request.method() === 'PATCH') {
+          if (!canEdit) {
+            await fulfillJson(route, 403, { detail: 'Insufficient permissions.' })
+            return
+          }
+          const body = request.postDataJSON() as Record<string, unknown>
+          state.materialCategories[idx] = {
+            ...state.materialCategories[idx],
+            ...body,
+            updated_at: new Date().toISOString(),
+          }
+          await fulfillJson(route, 200, state.materialCategories[idx])
+          return
+        }
+        if ((action === 'archive' || action === 'restore') && request.method() === 'POST') {
+          if (!canManageCost) {
+            await fulfillJson(route, 403, { detail: 'Insufficient permissions.' })
+            return
+          }
+          state.materialCategories[idx] = {
+            ...state.materialCategories[idx],
+            is_active: action === 'restore',
+            updated_at: new Date().toISOString(),
+          }
+          await fulfillJson(route, 200, state.materialCategories[idx])
+          return
+        }
+      }
+
+      if (pathname === '/api/v1/materials/units') {
+        if (request.method() === 'GET') {
+          const st = url.searchParams.get('status') ?? 'active'
+          const rows = state.materialUnits.filter(
+            (u) =>
+              u.company_id === companyId &&
+              (st === 'all' || (st === 'active' ? u.is_active : !u.is_active)),
+          )
+          await fulfillJson(route, 200, rows)
+          return
+        }
+        if (request.method() === 'POST') {
+          if (!canEdit) {
+            await fulfillJson(route, 403, { detail: 'Insufficient permissions.' })
+            return
+          }
+          const body = request.postDataJSON() as Record<string, unknown>
+          unitSeq += 1
+          const now = new Date().toISOString()
+          const unit: MockMaterialUnit = {
+            id: `eeeeeeee-0000-0000-0000-${String(unitSeq).padStart(12, '0')}`,
+            company_id: companyId,
+            name: String(body.name ?? '').trim(),
+            symbol: String(body.symbol ?? '').trim(),
+            is_active: true,
+            created_by: state.userId,
+            created_at: now,
+            updated_at: now,
+          }
+          state.materialUnits.push(unit)
+          await fulfillJson(route, 201, unit)
+          return
+        }
+      }
+
+      if (pathname.startsWith('/api/v1/materials/units/')) {
+        const parts = pathname.split('/')
+        const unitId = parts[5] ?? ''
+        const action = parts[6] ?? ''
+        const idx = state.materialUnits.findIndex(
+          (u) => u.id === unitId && u.company_id === companyId,
+        )
+        if (idx === -1) {
+          await fulfillJson(route, 404, { detail: 'Unit not found.' })
+          return
+        }
+        if (!action && request.method() === 'PATCH') {
+          if (!canEdit) {
+            await fulfillJson(route, 403, { detail: 'Insufficient permissions.' })
+            return
+          }
+          const body = request.postDataJSON() as Record<string, unknown>
+          state.materialUnits[idx] = {
+            ...state.materialUnits[idx],
+            ...body,
+            updated_at: new Date().toISOString(),
+          }
+          await fulfillJson(route, 200, state.materialUnits[idx])
+          return
+        }
+        if ((action === 'archive' || action === 'restore') && request.method() === 'POST') {
+          if (!canManageCost) {
+            await fulfillJson(route, 403, { detail: 'Insufficient permissions.' })
+            return
+          }
+          state.materialUnits[idx] = {
+            ...state.materialUnits[idx],
+            is_active: action === 'restore',
+            updated_at: new Date().toISOString(),
+          }
+          await fulfillJson(route, 200, state.materialUnits[idx])
+          return
+        }
+      }
+
+      if (pathname === '/api/v1/materials/import/template' && request.method() === 'GET') {
+        if (!canManageCost) {
+          await fulfillJson(route, 403, { detail: 'Insufficient permissions.' })
+          return
+        }
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+          headers: { 'Content-Disposition': 'attachment; filename="wirequote-materials-template.xlsx"' },
+          body: Buffer.from('PK\x03\x04mock-template'),
+        })
+        return
+      }
+
+      if (pathname === '/api/v1/materials/import/preview' && request.method() === 'POST') {
+        if (!canManageCost) {
+          await fulfillJson(route, 403, { detail: 'Insufficient permissions.' })
+          return
+        }
+        const existingMat = state.materials.find((m) => m.company_id === companyId)
+        await fulfillJson(route, 200, {
+          file_name: 'bulk.xlsx',
+          total_rows: existingMat ? 2 : 1,
+          valid_count: 1,
+          error_count: 0,
+          duplicate_count: existingMat ? 1 : 0,
+          warnings: existingMat ? ['Duplicate rows detected; existing prices preserved.'] : [],
+          rows: [
+            {
+              row_number: 2,
+              status: 'valid',
+              errors: [],
+              duplicate_reason: null,
+              existing_material_id: null,
+              category_id: null,
+              category_name: null,
+              unit_id: null,
+              unit_name: null,
+              name: 'Imported 40A RCCB',
+              material_code: 'IMP-RCCB-40',
+              brand: 'Schneider',
+              model_number: 'R9R40',
+              specifications: '40A 30mA 4P',
+              description: null,
+              purchase_price: '1240.50',
+              selling_price: '1650.00',
+              gst_rate: '18.00',
+              hsn_code: '8536',
+            },
+            ...(existingMat
+              ? [
+                  {
+                    row_number: 3,
+                    status: 'duplicate_existing',
+                    errors: [],
+                    duplicate_reason: 'Matching material already exists.',
+                    existing_material_id: existingMat.id,
+                    category_id: existingMat.category_id,
+                    category_name: null,
+                    unit_id: existingMat.unit_id,
+                    unit_name: null,
+                    name: existingMat.name,
+                    material_code: existingMat.material_code,
+                    brand: existingMat.brand,
+                    model_number: existingMat.model_number,
+                    specifications: null,
+                    description: null,
+                    purchase_price: '999.00',
+                    selling_price: '999.00',
+                    gst_rate: '18.00',
+                    hsn_code: null,
+                  },
+                ]
+              : []),
+          ],
+        })
+        return
+      }
+
+      if (pathname === '/api/v1/materials/import/confirm' && request.method() === 'POST') {
+        if (!canManageCost) {
+          await fulfillJson(route, 403, { detail: 'Insufficient permissions.' })
+          return
+        }
+        const body = request.postDataJSON() as { rows?: Array<Record<string, unknown>> }
+        const incoming = body.rows ?? []
+        let inserted = 0
+        let skipped = 0
+        for (const r of incoming) {
+          const dup = state.materials.some(
+            (m) =>
+              m.company_id === companyId &&
+              ((m.material_code && r.material_code && m.material_code === r.material_code) ||
+                m.name.toLowerCase() === String(r.name ?? '').toLowerCase()),
+          )
+          if (dup) {
+            skipped += 1
+            continue
+          }
+          materialSeq += 1
+          const now = new Date().toISOString()
+          state.materials.push({
+            id: `ffffffff-0000-0000-0000-${String(materialSeq).padStart(12, '0')}`,
+            company_id: companyId,
+            category_id: (r.category_id as string | null) ?? null,
+            unit_id: (r.unit_id as string | null) ?? null,
+            name: String(r.name),
+            material_code: (r.material_code as string | null) ?? null,
+            brand: (r.brand as string | null) ?? null,
+            model_number: (r.model_number as string | null) ?? null,
+            specifications: (r.specifications as string | null) ?? null,
+            description: (r.description as string | null) ?? null,
+            purchase_price: (r.purchase_price as string | null) ?? null,
+            selling_price: String(r.selling_price ?? '0.00'),
+            gst_rate: String(r.gst_rate ?? '18.00'),
+            hsn_code: (r.hsn_code as string | null) ?? null,
+            is_active: true,
+            created_by: state.userId,
+            created_at: now,
+            updated_at: now,
+          })
+          inserted += 1
+        }
+        await fulfillJson(route, 200, {
+          inserted_count: inserted,
+          skipped_duplicate_count: skipped,
+        })
+        return
+      }
+
+      if (pathname === '/api/v1/materials/export' && request.method() === 'GET') {
+        if (!canEdit) {
+          await fulfillJson(route, 403, { detail: 'Insufficient permissions.' })
+          return
+        }
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+          headers: { 'Content-Disposition': 'attachment; filename="wirequote-materials-export.xlsx"' },
+          body: Buffer.from('PK\x03\x04mock-export'),
+        })
+        return
+      }
+
+      if (pathname === '/api/v1/materials' && request.method() === 'GET') {
+        const page = Math.max(1, Number(url.searchParams.get('page') ?? '1'))
+        const pageSize = Math.max(1, Math.min(100, Number(url.searchParams.get('page_size') ?? '10')))
+        const search = (url.searchParams.get('search') ?? '').trim().toLowerCase()
+        const statusFilter = url.searchParams.get('status') ?? 'active'
+        const catFilter = url.searchParams.get('category_id') ?? ''
+        const brandFilter = url.searchParams.get('brand') ?? ''
+        const sortBy = url.searchParams.get('sort_by') ?? 'name'
+        const sortDir = url.searchParams.get('sort_dir') ?? 'asc'
+
+        const filtered = state.materials.filter((m) => {
+          if (m.company_id !== companyId) return false
+          if (statusFilter === 'active' && !m.is_active) return false
+          if (statusFilter === 'archived' && m.is_active) return false
+          if (catFilter && m.category_id !== catFilter) return false
+          if (brandFilter && m.brand !== brandFilter) return false
+          if (search) {
+            const hay = [
+              m.name,
+              m.material_code ?? '',
+              m.brand ?? '',
+              m.model_number ?? '',
+              m.specifications ?? '',
+              m.description ?? '',
+              m.hsn_code ?? '',
+            ]
+              .join(' ')
+              .toLowerCase()
+            if (!hay.includes(search)) return false
+          }
+          return true
+        })
+
+        filtered.sort((a, b) => {
+          if (sortBy === 'selling_price') {
+            const cmp = Number(a.selling_price) - Number(b.selling_price)
+            return sortDir === 'asc' ? cmp : -cmp
+          }
+          const av = String((a as unknown as Record<string, unknown>)[sortBy] ?? '').toLowerCase()
+          const bv = String((b as unknown as Record<string, unknown>)[sortBy] ?? '').toLowerCase()
+          const cmp = av.localeCompare(bv) || a.id.localeCompare(b.id)
+          return sortDir === 'asc' ? cmp : -cmp
+        })
+
+        const total = filtered.length
+        const totalPages = total === 0 ? 0 : Math.ceil(total / pageSize)
+        const start = (page - 1) * pageSize
+        const brands = Array.from(
+          new Set(
+            state.materials
+              .filter((m) => m.company_id === companyId && m.brand)
+              .map((m) => String(m.brand)),
+          ),
+        ).sort()
+
+        await fulfillJson(route, 200, {
+          items: filtered.slice(start, start + pageSize).map(serializeMaterial),
+          total,
+          page,
+          page_size: pageSize,
+          total_pages: totalPages,
+          available_brands: brands,
+        })
+        return
+      }
+
+      if (pathname === '/api/v1/materials' && request.method() === 'POST') {
+        if (!canEdit) {
+          await fulfillJson(route, 403, { detail: 'Insufficient permissions.' })
+          return
+        }
+        const body = request.postDataJSON() as Record<string, unknown>
+        if (!canManageCost && 'purchase_price' in body) {
+          await fulfillJson(route, 403, {
+            detail: 'Only company owners and admins can view or modify purchase prices.',
+          })
+          return
+        }
+        materialSeq += 1
+        const now = new Date().toISOString()
+        const created: MockMaterial = {
+          id: `ffffffff-0000-0000-0000-${String(materialSeq).padStart(12, '0')}`,
+          company_id: companyId,
+          category_id: (body.category_id as string | null) ?? null,
+          unit_id: (body.unit_id as string | null) ?? null,
+          name: String(body.name ?? '').trim(),
+          material_code: (body.material_code as string | null) ?? null,
+          brand: (body.brand as string | null) ?? null,
+          model_number: (body.model_number as string | null) ?? null,
+          specifications: (body.specifications as string | null) ?? null,
+          description: (body.description as string | null) ?? null,
+          purchase_price: canManageCost ? ((body.purchase_price as string | null) ?? null) : null,
+          selling_price: String(body.selling_price ?? '0.00'),
+          gst_rate: String(body.gst_rate ?? '18.00'),
+          hsn_code: (body.hsn_code as string | null) ?? null,
+          is_active: true,
+          created_by: state.userId,
+          created_at: now,
+          updated_at: now,
+        }
+        state.materials.push(created)
+        await fulfillJson(route, 201, serializeMaterial(created))
+        return
+      }
+
+      const parts = pathname.split('/')
+      const materialId = parts[4] ?? ''
+      const action = parts[5] ?? ''
+      const idx = state.materials.findIndex(
+        (m) => m.id === materialId && m.company_id === companyId,
+      )
+      if (idx === -1) {
+        await fulfillJson(route, 404, { detail: 'Material not found.' })
+        return
+      }
+      if (!action && request.method() === 'GET') {
+        await fulfillJson(route, 200, serializeMaterial(state.materials[idx]))
+        return
+      }
+      if (!action && request.method() === 'PATCH') {
+        if (!canEdit) {
+          await fulfillJson(route, 403, { detail: 'Insufficient permissions.' })
+          return
+        }
+        const updates = request.postDataJSON() as Record<string, unknown>
+        if (!canManageCost && 'purchase_price' in updates) {
+          await fulfillJson(route, 403, { detail: 'Insufficient permissions.' })
+          return
+        }
+        state.materials[idx] = {
+          ...state.materials[idx],
+          ...updates,
+          company_id: companyId,
+          updated_at: new Date().toISOString(),
+        }
+        await fulfillJson(route, 200, serializeMaterial(state.materials[idx]))
+        return
+      }
+      if ((action === 'archive' || action === 'restore') && request.method() === 'POST') {
+        if (!canManageCost) {
+          await fulfillJson(route, 403, { detail: 'Insufficient permissions.' })
+          return
+        }
+        state.materials[idx] = {
+          ...state.materials[idx],
+          is_active: action === 'restore',
+          updated_at: new Date().toISOString(),
+        }
+        await fulfillJson(route, 200, serializeMaterial(state.materials[idx]))
         return
       }
     }

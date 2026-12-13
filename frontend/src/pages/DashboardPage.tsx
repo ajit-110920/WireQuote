@@ -26,8 +26,8 @@ const WORKSPACE_MODULES = [
   {
     to: '/products',
     title: 'Products & Materials',
-    status: 'Coming Soon' as const,
-    cta: 'View module status',
+    status: 'Active' as const,
+    cta: 'Open Materials Catalogue',
     description:
       'Company-specific electrical work items, cable/switchgear catalogs, and historical rates.',
   },

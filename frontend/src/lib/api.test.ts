@@ -2,17 +2,29 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   ApiError,
   archiveCustomer,
+  archiveMaterial,
+  bootstrapMaterialDefaults,
+  confirmMaterialsImport,
   createCompany,
   createCustomer,
+  createMaterial,
+  createMaterialCategory,
+  createMaterialUnit,
   fetchAuthMe,
   fetchCurrentCompany,
   fetchCustomer,
   fetchCustomers,
   fetchHealthStatus,
+  fetchMaterialCategories,
+  fetchMaterials,
+  fetchMaterialUnits,
   getApiBaseUrl,
+  previewMaterialsImport,
   restoreCustomer,
+  restoreMaterial,
   updateCurrentCompany,
   updateCustomer,
+  updateMaterial,
 } from '@/lib/api'
 
 describe('api client', () => {
@@ -295,5 +307,148 @@ describe('api client', () => {
       `http://127.0.0.1:8000/api/v1/customers/${customerId}/restore`,
       expect.objectContaining({ method: 'POST' }),
     )
+  })
+
+  it('calls tenant material, category, unit, and import endpoints with X-Company-ID', async () => {
+    const companyId = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
+    const materialId = 'cccccccc-cccc-cccc-cccc-cccccccccccc'
+    const material = {
+      id: materialId,
+      company_id: companyId,
+      category_id: null,
+      category_name: 'Switchgear',
+      unit_id: null,
+      unit_name: 'Piece',
+      unit_symbol: 'pcs',
+      name: '32A MCB',
+      material_code: 'MCB-32',
+      brand: 'Havells',
+      model_number: 'H-32',
+      specifications: '32A SP',
+      description: null,
+      purchase_price: '145.25',
+      selling_price: '210.50',
+      gst_rate: '18.00',
+      hsn_code: '8536',
+      is_active: true,
+      created_by: '11111111-1111-1111-1111-111111111111',
+      created_at: '2026-12-13T00:00:00Z',
+      updated_at: '2026-12-13T00:00:00Z',
+    }
+
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: true, json: async () => [] })
+      .mockResolvedValueOnce({ ok: true, json: async () => [] })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ categories_added: 8, units_added: 8 }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          id: 'cat-1',
+          company_id: companyId,
+          name: 'Cables',
+          description: null,
+          is_active: true,
+          created_by: 'u1',
+          created_at: '2026-12-13T00:00:00Z',
+          updated_at: '2026-12-13T00:00:00Z',
+        }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          id: 'unit-1',
+          company_id: companyId,
+          name: 'Meter',
+          symbol: 'm',
+          is_active: true,
+          created_by: 'u1',
+          created_at: '2026-12-13T00:00:00Z',
+          updated_at: '2026-12-13T00:00:00Z',
+        }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          items: [material],
+          total: 1,
+          page: 1,
+          page_size: 10,
+          total_pages: 1,
+          available_brands: ['Havells'],
+        }),
+      })
+      .mockResolvedValueOnce({ ok: true, json: async () => material })
+      .mockResolvedValueOnce({ ok: true, json: async () => material })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ ...material, is_active: false }),
+      })
+      .mockResolvedValueOnce({ ok: true, json: async () => material })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          file_name: 'items.xlsx',
+          total_rows: 1,
+          valid_count: 1,
+          error_count: 0,
+          duplicate_count: 0,
+          rows: [],
+          warnings: [],
+        }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ inserted_count: 1, skipped_duplicate_count: 0 }),
+      })
+    vi.stubGlobal('fetch', fetchMock)
+
+    await fetchMaterialCategories('jwt-token', companyId, 'active')
+    await fetchMaterialUnits('jwt-token', companyId, 'active')
+    const boot = await bootstrapMaterialDefaults('jwt-token', companyId)
+    expect(boot.categories_added).toBe(8)
+
+    await createMaterialCategory('jwt-token', companyId, { name: 'Cables' })
+    await createMaterialUnit('jwt-token', companyId, { name: 'Meter', symbol: 'm' })
+    const matList = await fetchMaterials('jwt-token', companyId, {
+      page: 1,
+      pageSize: 10,
+      search: 'MCB',
+      brand: 'Havells',
+      status: 'active',
+    })
+    expect(matList.items).toHaveLength(1)
+    expect(matList.available_brands).toEqual(['Havells'])
+
+    await createMaterial('jwt-token', companyId, {
+      name: '32A MCB',
+      purchase_price: '145.25',
+      selling_price: '210.50',
+      gst_rate: '18.00',
+    })
+    await updateMaterial('jwt-token', companyId, materialId, {
+      selling_price: '225.00',
+    })
+    expect((await archiveMaterial('jwt-token', companyId, materialId)).is_active).toBe(
+      false,
+    )
+    expect((await restoreMaterial('jwt-token', companyId, materialId)).is_active).toBe(
+      true,
+    )
+
+    const file = new File([new Uint8Array([80, 75, 3, 4])], 'items.xlsx', {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    })
+    const prev = await previewMaterialsImport('jwt-token', companyId, file)
+    expect(prev.valid_count).toBe(1)
+
+    const confirmed = await confirmMaterialsImport('jwt-token', companyId, {
+      rows: [],
+      skip_duplicates: true,
+    })
+    expect(confirmed.inserted_count).toBe(1)
   })
 })

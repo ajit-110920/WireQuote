@@ -228,7 +228,7 @@ describe('Milestone 2.5 tenant onboarding, settings, logo, and dashboard', () =>
         { timeout: 4000 },
       ),
     ).toBeInTheDocument()
-    expect(screen.getAllByText('Coming Soon')).toHaveLength(2)
+    expect(screen.getAllByText('Coming Soon')).toHaveLength(1)
     expect(screen.getByText('AW-')).toBeInTheDocument()
   })
 

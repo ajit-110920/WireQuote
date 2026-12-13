@@ -1,6 +1,7 @@
 """User-JWT-forwarded client for Supabase PostgREST and RPC operations."""
 
 import asyncio
+from http.cookiejar import CookieJar
 import re
 from typing import Any
 from uuid import UUID
@@ -10,6 +11,19 @@ import httpx2
 from fastapi import Depends, HTTPException, status
 
 from app.core.config import Settings, get_settings
+
+
+class _NullCookieJar(CookieJar):
+    """Cookie jar that discards all cookies so pooled clients stay tenant-isolated."""
+
+    def set_cookie(self, cookie: Any) -> None:  # noqa: ARG002
+        return
+
+    def extract_cookies(self, response: Any, request: Any) -> None:  # noqa: ARG002
+        return
+
+    def add_cookie_header(self, request: Any) -> None:  # noqa: ARG002
+        return
 
 CUSTOMER_SELECT_COLUMNS = (
     "id,company_id,customer_type,name,business_name,contact_person,"
@@ -62,9 +76,23 @@ class SupabaseRestClient:
             client = httpx2.AsyncClient(
                 timeout=httpx2.Timeout(45.0, connect=30.0),
                 transport=httpx2.AsyncHTTPTransport(retries=2),
+                cookies=_NullCookieJar(),
+                follow_redirects=False,
             )
             cls._loop_clients[loop] = client
         return client
+
+    @classmethod
+    async def aclose_all(cls) -> None:
+        """Close pooled HTTP clients bound to the current loop and prune closed loops."""
+        current_loop = asyncio.get_running_loop()
+        for loop, client in list(cls._loop_clients.items()):
+            if loop.is_closed():
+                cls._loop_clients.pop(loop, None)
+            elif loop is current_loop:
+                cls._loop_clients.pop(loop, None)
+                if not client.is_closed:
+                    await client.aclose()
 
     @classmethod
     async def _discard_shared_client(cls) -> None:
@@ -186,6 +214,11 @@ class SupabaseRestClient:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail=message,
+            )
+        if code == "23503":
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="Referenced category or unit does not belong to the active company.",
             )
         if code == "23505":
             raise HTTPException(
@@ -440,6 +473,397 @@ class SupabaseRestClient:
         if isinstance(rows, list) and rows:
             return rows[0]
         return None
+
+    # ------------------------------------------------------------------
+    # Material Categories, Units, Materials & Protected Purchase Costs
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _material_select_clause(include_purchase_price: bool) -> str:
+        base = (
+            "id,company_id,category_id,unit_id,name,material_code,brand,"
+            "model_number,specifications,description,selling_price,gst_rate,"
+            "hsn_code,is_active,created_by,created_at,updated_at,"
+            "material_categories(id,name),material_units(id,name,symbol)"
+        )
+        if include_purchase_price:
+            return f"{base},material_costs(purchase_price)"
+        return base
+
+    async def list_material_categories(
+        self,
+        company_id: UUID,
+        access_token: str,
+        *,
+        status_filter: str = "active",
+    ) -> list[dict[str, Any]]:
+        params: dict[str, str] = {
+            "company_id": f"eq.{company_id}",
+            "select": "id,company_id,name,description,is_active,created_by,created_at,updated_at",
+            "order": "name.asc,id.asc",
+        }
+        if status_filter == "active":
+            params["is_active"] = "eq.true"
+        elif status_filter == "archived":
+            params["is_active"] = "eq.false"
+        rows = await self._request("GET", "/material_categories", access_token, params=params)
+        return rows if isinstance(rows, list) else []
+
+    async def create_material_category(
+        self,
+        payload: dict[str, Any],
+        access_token: str,
+    ) -> dict[str, Any]:
+        rows = await self._request(
+            "POST",
+            "/material_categories",
+            access_token,
+            json_body=payload,
+            extra_headers={"Prefer": "return=representation"},
+        )
+        if isinstance(rows, list) and rows:
+            return rows[0]
+        if isinstance(rows, dict):
+            return rows
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Unexpected response while creating category.",
+        )
+
+    async def update_material_category(
+        self,
+        company_id: UUID,
+        category_id: UUID,
+        updates: dict[str, Any],
+        access_token: str,
+    ) -> dict[str, Any] | None:
+        rows = await self._request(
+            "PATCH",
+            "/material_categories",
+            access_token,
+            params={"id": f"eq.{category_id}", "company_id": f"eq.{company_id}"},
+            json_body=updates,
+            extra_headers={"Prefer": "return=representation"},
+        )
+        if isinstance(rows, list) and rows:
+            return rows[0]
+        return None
+
+    async def list_material_units(
+        self,
+        company_id: UUID,
+        access_token: str,
+        *,
+        status_filter: str = "active",
+    ) -> list[dict[str, Any]]:
+        params: dict[str, str] = {
+            "company_id": f"eq.{company_id}",
+            "select": "id,company_id,name,symbol,is_active,created_by,created_at,updated_at",
+            "order": "name.asc,id.asc",
+        }
+        if status_filter == "active":
+            params["is_active"] = "eq.true"
+        elif status_filter == "archived":
+            params["is_active"] = "eq.false"
+        rows = await self._request("GET", "/material_units", access_token, params=params)
+        return rows if isinstance(rows, list) else []
+
+    async def create_material_unit(
+        self,
+        payload: dict[str, Any],
+        access_token: str,
+    ) -> dict[str, Any]:
+        rows = await self._request(
+            "POST",
+            "/material_units",
+            access_token,
+            json_body=payload,
+            extra_headers={"Prefer": "return=representation"},
+        )
+        if isinstance(rows, list) and rows:
+            return rows[0]
+        if isinstance(rows, dict):
+            return rows
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Unexpected response while creating unit.",
+        )
+
+    async def update_material_unit(
+        self,
+        company_id: UUID,
+        unit_id: UUID,
+        updates: dict[str, Any],
+        access_token: str,
+    ) -> dict[str, Any] | None:
+        rows = await self._request(
+            "PATCH",
+            "/material_units",
+            access_token,
+            params={"id": f"eq.{unit_id}", "company_id": f"eq.{company_id}"},
+            json_body=updates,
+            extra_headers={"Prefer": "return=representation"},
+        )
+        if isinstance(rows, list) and rows:
+            return rows[0]
+        return None
+
+    async def bootstrap_material_defaults(
+        self,
+        company_id: UUID,
+        access_token: str,
+    ) -> dict[str, Any]:
+        result = await self._request(
+            "POST",
+            "/rpc/seed_default_material_catalog_metadata",
+            access_token,
+            json_body={"p_company_id": str(company_id)},
+        )
+        return result if isinstance(result, dict) else {"categories_added": 0, "units_added": 0}
+
+    async def list_materials(
+        self,
+        company_id: UUID,
+        access_token: str,
+        *,
+        page: int = 1,
+        page_size: int = 20,
+        search: str | None = None,
+        category_id: UUID | None = None,
+        brand: str | None = None,
+        status_filter: str = "active",
+        sort_by: str = "name",
+        sort_dir: str = "asc",
+        include_purchase_price: bool = False,
+    ) -> tuple[list[dict[str, Any]], int]:
+        params: dict[str, str] = {
+            "company_id": f"eq.{company_id}",
+            "select": self._material_select_clause(include_purchase_price),
+            "limit": str(page_size),
+            "offset": str((page - 1) * page_size),
+            "order": f"{sort_by}.{sort_dir},id.asc",
+        }
+        if status_filter == "active":
+            params["is_active"] = "eq.true"
+        elif status_filter == "archived":
+            params["is_active"] = "eq.false"
+
+        if category_id is not None:
+            params["category_id"] = f"eq.{category_id}"
+
+        if brand is not None and brand.strip():
+            params["brand"] = f"eq.{brand.strip()}"
+
+        if search:
+            safe_term = sanitize_postgrest_search(search)
+            if safe_term:
+                params["or"] = (
+                    f"(name.ilike.*{safe_term}*,"
+                    f"material_code.ilike.*{safe_term}*,"
+                    f"brand.ilike.*{safe_term}*,"
+                    f"model_number.ilike.*{safe_term}*,"
+                    f"specifications.ilike.*{safe_term}*,"
+                    f"description.ilike.*{safe_term}*,"
+                    f"hsn_code.ilike.*{safe_term}*)"
+                )
+
+        rows, headers = await self._request_with_headers(
+            "GET",
+            "/materials",
+            access_token,
+            params=params,
+            extra_headers={"Prefer": "count=exact"},
+        )
+        items = rows if isinstance(rows, list) else []
+        total = _parse_total_from_content_range(headers.get("content-range"), len(items))
+        return items, total
+
+    async def list_all_materials_for_company(
+        self,
+        company_id: UUID,
+        access_token: str,
+        *,
+        include_purchase_price: bool = False,
+        status_filter: str = "all",
+    ) -> list[dict[str, Any]]:
+        params: dict[str, str] = {
+            "company_id": f"eq.{company_id}",
+            "select": self._material_select_clause(include_purchase_price),
+            "order": "name.asc,id.asc",
+            "limit": "5000",
+        }
+        if status_filter == "active":
+            params["is_active"] = "eq.true"
+        elif status_filter == "archived":
+            params["is_active"] = "eq.false"
+        rows = await self._request("GET", "/materials", access_token, params=params)
+        return rows if isinstance(rows, list) else []
+
+    async def list_material_brands(
+        self,
+        company_id: UUID,
+        access_token: str,
+    ) -> list[str]:
+        rows = await self._request(
+            "GET",
+            "/materials",
+            access_token,
+            params={
+                "company_id": f"eq.{company_id}",
+                "brand": "not.is.null",
+                "select": "brand",
+                "limit": "2000",
+            },
+        )
+        if not isinstance(rows, list):
+            return []
+        unique = {
+            str(r["brand"]).strip()
+            for r in rows
+            if isinstance(r, dict) and isinstance(r.get("brand"), str) and r["brand"].strip()
+        }
+        return sorted(unique, key=str.lower)
+
+    async def get_material(
+        self,
+        company_id: UUID,
+        material_id: UUID,
+        access_token: str,
+        *,
+        include_purchase_price: bool = False,
+    ) -> dict[str, Any] | None:
+        rows = await self._request(
+            "GET",
+            "/materials",
+            access_token,
+            params={
+                "id": f"eq.{material_id}",
+                "company_id": f"eq.{company_id}",
+                "select": self._material_select_clause(include_purchase_price),
+                "limit": "1",
+            },
+        )
+        if isinstance(rows, list) and rows:
+            return rows[0]
+        return None
+
+    async def upsert_material_cost(
+        self,
+        company_id: UUID,
+        material_id: UUID,
+        user_id: UUID,
+        purchase_price: str | None,
+        access_token: str,
+    ) -> None:
+        await self._request(
+            "POST",
+            "/material_costs",
+            access_token,
+            params={"on_conflict": "material_id"},
+            json_body={
+                "material_id": str(material_id),
+                "company_id": str(company_id),
+                "purchase_price": purchase_price,
+                "updated_by": str(user_id),
+            },
+            extra_headers={"Prefer": "resolution=merge-duplicates,return=minimal"},
+        )
+
+    async def create_material(
+        self,
+        payload: dict[str, Any],
+        access_token: str,
+        *,
+        purchase_price: str | None = None,
+        include_purchase_price: bool = False,
+    ) -> dict[str, Any]:
+        rows = await self._request(
+            "POST",
+            "/materials",
+            access_token,
+            json_body=payload,
+            extra_headers={"Prefer": "return=representation"},
+        )
+        created = rows[0] if isinstance(rows, list) and rows else rows
+        if not isinstance(created, dict):
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="Unexpected response while creating material.",
+            )
+        material_id = UUID(str(created["id"]))
+        company_id = UUID(str(created["company_id"]))
+        created_by = UUID(str(created["created_by"]))
+
+        if include_purchase_price and purchase_price is not None:
+            await self.upsert_material_cost(
+                company_id=company_id,
+                material_id=material_id,
+                user_id=created_by,
+                purchase_price=purchase_price,
+                access_token=access_token,
+            )
+
+        enriched = await self.get_material(
+            company_id=company_id,
+            material_id=material_id,
+            access_token=access_token,
+            include_purchase_price=include_purchase_price,
+        )
+        return enriched or created
+
+    async def update_material(
+        self,
+        company_id: UUID,
+        material_id: UUID,
+        user_id: UUID,
+        updates: dict[str, Any],
+        access_token: str,
+        *,
+        update_purchase_price: bool = False,
+        purchase_price: str | None = None,
+        include_purchase_price: bool = False,
+    ) -> dict[str, Any] | None:
+        if updates:
+            rows = await self._request(
+                "PATCH",
+                "/materials",
+                access_token,
+                params={"id": f"eq.{material_id}", "company_id": f"eq.{company_id}"},
+                json_body=updates,
+                extra_headers={"Prefer": "return=representation"},
+            )
+            if not (isinstance(rows, list) and rows):
+                return None
+
+        if update_purchase_price and include_purchase_price:
+            await self.upsert_material_cost(
+                company_id=company_id,
+                material_id=material_id,
+                user_id=user_id,
+                purchase_price=purchase_price,
+                access_token=access_token,
+            )
+
+        return await self.get_material(
+            company_id=company_id,
+            material_id=material_id,
+            access_token=access_token,
+            include_purchase_price=include_purchase_price,
+        )
+
+    async def import_materials_batch(
+        self,
+        company_id: UUID,
+        rows: list[dict[str, Any]],
+        access_token: str,
+    ) -> dict[str, Any]:
+        result = await self._request(
+            "POST",
+            "/rpc/import_materials_batch",
+            access_token,
+            json_body={"p_company_id": str(company_id), "p_rows": rows},
+        )
+        return result if isinstance(result, dict) else {"inserted_count": len(rows)}
 
 
 def get_supabase_rest_client(

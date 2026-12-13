@@ -1,9 +1,94 @@
 param(
-    [switch]$IncludeLiveE2E
+    [switch]$IncludeLiveE2E,
+    [int]$TimeoutSeconds = 600
 )
 
 $ErrorActionPreference = 'Stop'
 $RepoRoot = Resolve-Path (Join-Path $PSScriptRoot '..')
+$OverallWatch = [System.Diagnostics.Stopwatch]::StartNew()
+
+function Stop-ProcessTreeSafely {
+    param([int]$ProcessId)
+    if ($ProcessId -le 0) { return }
+    try {
+        $null = & taskkill.exe /PID $ProcessId /T /F 2>$null
+    } catch {
+        # Process may have already exited
+    }
+}
+
+function Invoke-StageWithDeadline {
+    param(
+        [string]$Label,
+        [string]$WorkingDirectory,
+        [string]$FilePath,
+        [string[]]$ArgumentList
+    )
+
+    $remainingSeconds = $TimeoutSeconds - [int][Math]::Floor($OverallWatch.Elapsed.TotalSeconds)
+    if ($remainingSeconds -le 0) {
+        Write-Error "Overall execution deadline (${TimeoutSeconds}s) exceeded before starting: $Label"
+        exit 124
+    }
+
+    Write-Host $Label -ForegroundColor Cyan
+    $outFile = [System.IO.Path]::GetTempFileName()
+    $errFile = [System.IO.Path]::GetTempFileName()
+
+    $argString = ($ArgumentList | ForEach-Object {
+        if ($_ -match '\s|"') {
+            '"' + ($_ -replace '"', '\"') + '"'
+        } else {
+            $_
+        }
+    }) -join ' '
+
+    $proc = $null
+    try {
+        $proc = Start-Process `
+            -FilePath $FilePath `
+            -ArgumentList $argString `
+            -WorkingDirectory $WorkingDirectory `
+            -RedirectStandardOutput $outFile `
+            -RedirectStandardError $errFile `
+            -NoNewWindow `
+            -PassThru
+        # Access Handle immediately so Windows PowerShell 5.1 populates ExitCode reliably
+        $null = $proc.Handle
+
+        while (-not $proc.WaitForExit(500)) {
+            if ($OverallWatch.Elapsed.TotalSeconds -ge $TimeoutSeconds) {
+                Write-Warning "Stage '$Label' exceeded overall ${TimeoutSeconds}s deadline. Terminating child process tree (PID $($proc.Id))..."
+                Stop-ProcessTreeSafely -ProcessId $proc.Id
+                if (Test-Path $outFile) { Get-Content -Path $outFile -ErrorAction SilentlyContinue }
+                if (Test-Path $errFile) { Get-Content -Path $errFile -ErrorAction SilentlyContinue | Write-Error }
+                exit 124
+            }
+        }
+
+        $proc.WaitForExit()
+        $exitCode = $proc.ExitCode
+        if (Test-Path $outFile) {
+            Get-Content -Path $outFile -ErrorAction SilentlyContinue | ForEach-Object { [Console]::Out.WriteLine($_) }
+        }
+        if (Test-Path $errFile) {
+            $errLines = Get-Content -Path $errFile -ErrorAction SilentlyContinue
+            if ($errLines) {
+                $errLines | ForEach-Object { [Console]::Error.WriteLine($_) }
+            }
+        }
+
+        if ($null -eq $exitCode -or $exitCode -ne 0) {
+            exit $(if ($null -eq $exitCode) { 1 } else { $exitCode })
+        }
+    } finally {
+        if ($proc -and -not $proc.HasExited) {
+            Stop-ProcessTreeSafely -ProcessId $proc.Id
+        }
+        if ($proc) { $proc.Dispose() }
+        Remove-Item -Path $outFile, $errFile -Force -ErrorAction SilentlyContinue
+    }
+}
 
 if ($IncludeLiveE2E) {
     $e2eEnvPath = Join-Path $RepoRoot 'frontend\.env.e2e'
@@ -22,35 +107,19 @@ if ($IncludeLiveE2E) {
     }
 }
 
-Write-Host '=== 1/5 Backend pytest ===' -ForegroundColor Cyan
-Push-Location (Join-Path $RepoRoot 'backend')
-if ($IncludeLiveE2E) {
-    & .\.venv\Scripts\python.exe -m pytest
-} else {
-    & .\.venv\Scripts\python.exe -m pytest -m "not live_supabase"
-}
-if ($LASTEXITCODE -ne 0) { Pop-Location; exit $LASTEXITCODE }
-Pop-Location
+$backendDir = Join-Path $RepoRoot 'backend'
+$backendPython = Join-Path $backendDir '.venv\Scripts\python.exe'
+$frontendDir = Join-Path $RepoRoot 'frontend'
+$cmdExe = $env:ComSpec
 
-Write-Host '=== 2/5 Frontend Lint (oxlint) ===' -ForegroundColor Cyan
-Push-Location (Join-Path $RepoRoot 'frontend')
-npm run lint
-if ($LASTEXITCODE -ne 0) { Pop-Location; exit $LASTEXITCODE }
+$pytestArgs = if ($IncludeLiveE2E) { @('-m', 'pytest') } else { @('-m', 'pytest', '-m', 'not live_supabase') }
+Invoke-StageWithDeadline -Label '=== 1/5 Backend pytest ===' -WorkingDirectory $backendDir -FilePath $backendPython -ArgumentList $pytestArgs
+Invoke-StageWithDeadline -Label '=== 2/5 Frontend Lint (oxlint) ===' -WorkingDirectory $frontendDir -FilePath $cmdExe -ArgumentList @('/c', 'npm', 'run', 'lint')
+Invoke-StageWithDeadline -Label '=== 3/5 Frontend Unit/Integration Tests (Vitest) ===' -WorkingDirectory $frontendDir -FilePath $cmdExe -ArgumentList @('/c', 'npm', 'test')
+Invoke-StageWithDeadline -Label '=== 4/5 Frontend Production Build ===' -WorkingDirectory $frontendDir -FilePath $cmdExe -ArgumentList @('/c', 'npm', 'run', 'build')
 
-Write-Host '=== 3/5 Frontend Unit/Integration Tests (Vitest) ===' -ForegroundColor Cyan
-npm test
-if ($LASTEXITCODE -ne 0) { Pop-Location; exit $LASTEXITCODE }
+$e2eArgs = if ($IncludeLiveE2E) { @('/c', 'npm', 'run', 'test:e2e') } else { @('/c', 'npm', 'run', 'test:e2e:mocked') }
+Invoke-StageWithDeadline -Label '=== 5/5 Playwright Chromium E2E Tests ===' -WorkingDirectory $frontendDir -FilePath $cmdExe -ArgumentList $e2eArgs
 
-Write-Host '=== 4/5 Frontend Production Build ===' -ForegroundColor Cyan
-npm run build
-if ($LASTEXITCODE -ne 0) { Pop-Location; exit $LASTEXITCODE }
-
-Write-Host '=== 5/5 Playwright Chromium E2E Tests ===' -ForegroundColor Cyan
-if ($IncludeLiveE2E) {
-    npm run test:e2e
-} else {
-    npm run test:e2e:mocked
-}
-$e2eExit = $LASTEXITCODE
-Pop-Location
-exit $e2eExit
+Write-Host ("All stages passed in {0:n1}s." -f $OverallWatch.Elapsed.TotalSeconds) -ForegroundColor Green
+exit 0

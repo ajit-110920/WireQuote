@@ -1,5 +1,8 @@
 """FastAPI application entrypoint."""
 
+from contextlib import asynccontextmanager
+from typing import AsyncIterator
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -7,7 +10,17 @@ from app.api.routes.auth import router as auth_router
 from app.api.routes.companies import router as companies_router
 from app.api.routes.customers import router as customers_router
 from app.api.routes.health import router as health_router
+from app.api.routes.materials import router as materials_router
 from app.core.config import Settings, get_settings
+from app.services.supabase_rest import SupabaseRestClient
+
+
+@asynccontextmanager
+async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    try:
+        yield
+    finally:
+        await SupabaseRestClient.aclose_all()
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -17,6 +30,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application = FastAPI(
         title=app_settings.app_name,
         version=app_settings.app_version,
+        lifespan=_lifespan,
     )
 
     application.add_middleware(
@@ -32,6 +46,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(auth_router, prefix=app_settings.api_v1_prefix)
     application.include_router(companies_router, prefix=app_settings.api_v1_prefix)
     application.include_router(customers_router, prefix=app_settings.api_v1_prefix)
+    application.include_router(materials_router, prefix=app_settings.api_v1_prefix)
 
     return application
 
