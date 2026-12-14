@@ -395,3 +395,53 @@
 
 - **Vite Bundle-Size Advisory (Non-blocking):** Production build outputs `dist/assets/index-5sbyJXmb.js` at `662.90 kB` (`176.45 kB` gzip), above Vite's `500 kB` chunk advisory threshold; deferred for route-based code splitting / Phase 3 optimization.
 - Stopping here before **Milestone 3.4** pending user approval.
+
+---
+
+### Milestone 3.4: Quotation Creation, Calculation Engine & Financial Integrity Hardening
+
+**Status:** Completed (Live Verified)
+**Date:** 2026-12-14
+
+#### Completed Tasks
+
+1. **Database Schema, Atomic Numbering & Direct-Bypass Financial Hardening (`supabase/migrations/0008_quotations.sql`, `supabase/migrations/0009_quotation_financial_integrity.sql`, `supabase/verification/`)**
+   - Created `public.quotation_number_configs`, `public.quotation_number_sequences`, `public.quotations`, `public.quotation_internal_notes`, `public.quotation_sections`, and `public.quotation_items`, plus `uq_customers_company_id` composite identity key on `public.customers`.
+   - Enforced same-company composite FKs across quotations, customers, sections, materials, and services; withheld direct `DELETE` privileges; isolated `quotation_internal_notes` from `viewer` role at RLS level; added optimistic concurrency (`version` counter raising SQLSTATE `40001`); and implemented atomic Apr–Mar FY numbering (`INSERT ... ON CONFLICT DO UPDATE`) inside `save_quotation_draft`.
+   - Applied read-only `audit_quotations_pre_0009.sql` and additive hardening migration `0009_quotation_financial_integrity.sql` (preserving applied `0008` unmodified):
+     - Added algebraic reconciliation constraints `chk_quotation_items_line_math` and `chk_quotations_totals_math`.
+     - Revoked all direct `INSERT, UPDATE` table grants from `authenticated` across `quotations`, `quotation_sections`, `quotation_items`, and `quotation_internal_notes` (GUC-free privilege boundary).
+     - Added narrowly scoped `public.set_quotation_active_state(uuid, uuid, boolean)` `SECURITY DEFINER SET search_path = ''` RPC restricted to `is_company_admin(p_company_id)`.
+     - Upgraded `save_quotation_draft()` to ignore client totals/snapshots, recompute all exclusive/inclusive GST, item/quote discounts, largest-remainder paise allocations, and CGST/SGST/IGST splits directly inside PostgreSQL, and preserve historical customer snapshots on edits unless `customer_id` changes or `refresh_customer_snapshot = true`.
+   - Executed `0008_quotations.sql`, `verify_milestone_3_4.sql` (Parts A & B), `audit_quotations_pre_0009.sql`, `0009_quotation_financial_integrity.sql`, and `verify_0009_quotation_financial_integrity.sql` (Parts A & B) cleanly in Supabase Dashboard SQL Editor.
+
+2. **Authoritative Backend Calculation Engine & Quotation APIs**
+   - Implemented pure `Decimal` (`ROUND_HALF_UP`) engine in `backend/app/services/quotation_calculator.py` and documented mathematical invariants, rounding rules, GST assumptions, and numbering allocation in `docs/QUOTATION_CALCULATION_ENGINE.md`.
+   - Implemented `backend/app/schemas/quotation.py`, `backend/app/api/routes/quotations.py`, `require_quotation_editor` in `backend/app/core/tenant.py`, and `SupabaseRestClient` quotation/RPC methods in `backend/app/services/supabase_rest.py` (mapping `40001` to HTTP `409 Conflict` and `22P02` to HTTP `422`).
+   - Enforced `Decimal` precision, `extra="forbid"` rejection of client totals, zero-guessing on missing place-of-supply states (`unassigned`), historical customer/catalogue snapshot preservation with authorized rate overrides, and complete exclusion of material `purchase_price` and service `cost_price`.
+
+3. **Frontend Quotation Builder & Authentication Race Hardening**
+   - Implemented `frontend/src/pages/QuotationsPage.tsx`, `frontend/src/components/quotations/QuotationNumberingModal.tsx`, `frontend/src/pages/QuotationEditorPage.tsx`, `frontend/src/types/quotation.ts`, and `frontend/src/lib/api.ts` methods; enabled active `Quotations` navigation in `App.tsx`, `DashboardLayout.tsx`, and `DashboardPage.tsx`.
+   - Features searchable material/service pickers, instant custom items pre-filled from company `default_tax_rate` (including `12%` where configured), optional ordered sections and reordered lines, server-reconciled totals with stale-response cancellation (`calcSeqRef` + `AbortController`), optimistic concurrency `409` reload prompts, unsaved-change protection, company-switch guard redirect, and viewer read-only hiding internal notes.
+   - Hardened `frontend/src/context/AuthContext.tsx` (`authEpochRef` + token-scoped `effectiveBackendAuth` + `await client.auth.signOut()` ordering) so delayed initial `getSession()` calls cannot overwrite logins, restore logged-out sessions, or leak prior-user state while still clearing `sb-*` storage keys before redirect.
+
+4. **Automated & Live Verification Suites**
+   - Added `backend/tests/test_quotation_calculator.py` (17 tests including 5 Python vs. 0009 PL/pgSQL parity scenarios), `backend/tests/test_quotations_api.py` (2 offline tests including concurrent 4-thread atomic numbering & snapshot refresh checks), `backend/tests/test_quotations_live.py` (`@pytest.mark.live_supabase` covering live PostgreSQL parity, direct PostgREST `INSERT`/`PATCH` rejection, manipulated RPC recomputation, concurrent numbering, `409` concurrency, RBAC, and internal-note confidentiality), migration checks in `backend/tests/test_migrations.py`, `frontend/src/context/AuthContext.race.test.tsx` (3 tests), `frontend/src/pages/QuotationsPage.test.tsx`, `frontend/e2e/mocked/milestone-3-4-quotations.mocked.spec.ts` (2 tests), and `frontend/e2e/live/milestone-3-4-quotations.live.spec.ts` (1 live test).
+
+#### Final Regression & Live Verification Results (`.\scripts\run-all-tests.ps1 -IncludeLiveE2E`)
+
+- **Total Run Duration:** `427.9s` (`7m 9s`, exit code `0`, enforced within `600s` overall deadline)
+- **Backend `pytest`**: **75 passed, 0 failed, 0 skipped** (`151.04s` / `2m 31s` — offline calculation/API/security/migration suites + 6 `@pytest.mark.live_supabase` integration suites)
+- **Frontend Lint (`oxlint`)**: **0 warnings, 0 errors** (`274ms` across 84 files, 116 rules)
+- **Frontend Unit/Integration (`vitest run`)**: **12 test files passed, 48 tests passed, 0 failed, 0 skipped** (`12.98s`)
+- **Frontend Production Build (`tsc -b && vite build`)**: **Succeeded** (`890ms`, 109 modules transformed)
+- **Playwright Chromium E2E (`npm run test:e2e`)**: **19 passed, 0 failed, 0 skipped, 0 blocked** (`4.2m`)
+  - `chromium-mocked`: **12 passed**
+  - `chromium-live`: **7 passed** (`26.9s`, `12.8s`, `4.5s`, `19.5s`, `20.9s`, `25.9s`, `28.8s`)
+- **Total Automated Tests Passed:** **142 passed (0 failed, 0 skipped, 0 blocked)**
+- **Git Exclusion & Credential Safety**: Confirmed `.env`, `backend/.env`, `frontend/.env`, and `frontend/.env.e2e` remain excluded via `.gitignore`; zero credentials or `service_role` keys committed or used.
+
+#### Configuration Notes & Non-Blocking Advisories
+
+- **Frontend Bundle-Size Optimization Requirement (Deferred to Milestone 3.6):** Production build outputs `dist/assets/index-BpzsJHGF.js` at `712.93 kB` (`186.70 kB` gzip), above Vite's `500 kB` chunk warning threshold; route-based code splitting (`React.lazy` / dynamic imports) is scheduled for Milestone 3.6 optimization.
+- Stopping here before **Milestone 3.5** pending user approval.

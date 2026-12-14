@@ -210,15 +210,31 @@ class SupabaseRestClient:
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="You do not have permission to perform this action.",
             )
-        if code in {"22023", "23514"}:
+        if code == "40001":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="This quotation was modified by another session. Reload before saving.",
+            )
+        if code == "P0002":
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=message,
+            )
+        if code in {"22023", "22P02", "23514"}:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail=message,
             )
         if code == "23503":
+            lower_msg = message.lower()
+            fk_detail = (
+                message
+                if any(word in lower_msg for word in ("customer", "quotation", "section", "material", "service"))
+                else "Referenced category or unit does not belong to the active company."
+            )
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                detail="Referenced category or unit does not belong to the active company.",
+                detail=fk_detail,
             )
         if code == "23505":
             raise HTTPException(
@@ -876,6 +892,261 @@ class SupabaseRestClient:
         )
 
     @staticmethod
+    def _quotation_select_clause(include_internal_notes: bool) -> str:
+        base_cols = (
+            "id,company_id,customer_id,quotation_number,financial_year,sequence_number,"
+            "status,version,revision_number,source_type,title,project_name,reference_number,"
+            "quotation_date,validity_date,currency_code,"
+            "customer_type_snapshot,customer_name_snapshot,customer_business_name_snapshot,"
+            "customer_contact_person_snapshot,customer_email_snapshot,customer_phone_snapshot,"
+            "customer_billing_address_snapshot,customer_site_address_snapshot,"
+            "customer_city_snapshot,customer_state_snapshot,customer_postal_code_snapshot,"
+            "customer_country_snapshot,customer_tax_id_snapshot,"
+            "company_state,place_of_supply_state,gst_pricing_mode,tax_mode,resolved_tax_supply,"
+            "discount_type,discount_value,gross_subtotal,item_discount_total,"
+            "net_before_quote_discount,quote_discount_amount,taxable_amount,"
+            "tax_amount,cgst_amount,sgst_amount,igst_amount,grand_total,"
+            "payment_terms,terms_and_conditions,customer_notes,"
+            "is_active,created_by,updated_by,created_at,updated_at"
+        )
+        if include_internal_notes:
+            return f"{base_cols},quotation_internal_notes(notes)"
+        return base_cols
+
+    @staticmethod
+    def _normalize_quotation_row(row: dict[str, Any], include_internal_notes: bool) -> dict[str, Any]:
+        normalized = dict(row)
+        notes_rel = normalized.pop("quotation_internal_notes", None)
+        if include_internal_notes:
+            if isinstance(notes_rel, dict):
+                normalized["internal_notes"] = notes_rel.get("notes")
+            elif isinstance(notes_rel, list) and notes_rel:
+                normalized["internal_notes"] = notes_rel[0].get("notes")
+            else:
+                normalized.setdefault("internal_notes", None)
+        return normalized
+
+    async def get_quotation_number_config(
+        self,
+        company_id: UUID,
+        access_token: str,
+    ) -> dict[str, Any] | None:
+        rows = await self._request(
+            "GET",
+            "/quotation_number_configs",
+            access_token,
+            params={
+                "company_id": f"eq.{company_id}",
+                "select": "company_id,prefix,separator,use_financial_year,financial_year_format,sequence_padding,starting_number",
+                "limit": "1",
+            },
+        )
+        if isinstance(rows, list) and rows:
+            return rows[0]
+        return None
+
+    async def get_quotation_number_sequence(
+        self,
+        company_id: UUID,
+        financial_year_key: str,
+        access_token: str,
+    ) -> int:
+        rows = await self._request(
+            "GET",
+            "/quotation_number_sequences",
+            access_token,
+            params={
+                "company_id": f"eq.{company_id}",
+                "financial_year_key": f"eq.{financial_year_key}",
+                "select": "last_number",
+                "limit": "1",
+            },
+        )
+        if isinstance(rows, list) and rows:
+            return int(rows[0].get("last_number", 0))
+        return 0
+
+    async def upsert_quotation_number_config(
+        self,
+        payload: dict[str, Any],
+        access_token: str,
+    ) -> dict[str, Any]:
+        rows = await self._request(
+            "POST",
+            "/quotation_number_configs",
+            access_token,
+            params={"on_conflict": "company_id"},
+            json_body=payload,
+            extra_headers={"Prefer": "resolution=merge-duplicates,return=representation"},
+        )
+        if isinstance(rows, list) and rows:
+            return rows[0]
+        if isinstance(rows, dict):
+            return rows
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Unexpected response while saving quotation numbering settings.",
+        )
+
+    async def list_quotations(
+        self,
+        company_id: UUID,
+        access_token: str,
+        *,
+        page: int = 1,
+        page_size: int = 20,
+        search: str | None = None,
+        status_filter: str = "active",
+        quote_status: str | None = None,
+        customer_id: UUID | None = None,
+        sort_by: str = "quotation_date",
+        sort_dir: str = "desc",
+    ) -> tuple[list[dict[str, Any]], int]:
+        params: dict[str, str] = {
+            "company_id": f"eq.{company_id}",
+            "select": self._quotation_select_clause(False),
+            "limit": str(page_size),
+            "offset": str((page - 1) * page_size),
+            "order": f"{sort_by}.{sort_dir},id.desc",
+        }
+        if status_filter == "active":
+            params["is_active"] = "eq.true"
+        elif status_filter == "archived":
+            params["is_active"] = "eq.false"
+        if quote_status:
+            params["status"] = f"eq.{quote_status}"
+        if customer_id is not None:
+            params["customer_id"] = f"eq.{customer_id}"
+        if search:
+            safe_term = sanitize_postgrest_search(search)
+            if safe_term:
+                params["or"] = (
+                    f"(quotation_number.ilike.*{safe_term}*,"
+                    f"title.ilike.*{safe_term}*,"
+                    f"project_name.ilike.*{safe_term}*,"
+                    f"customer_name_snapshot.ilike.*{safe_term}*,"
+                    f"customer_business_name_snapshot.ilike.*{safe_term}*)"
+                )
+
+        rows, headers = await self._request_with_headers(
+            "GET",
+            "/quotations",
+            access_token,
+            params=params,
+            extra_headers={"Prefer": "count=exact"},
+        )
+        items = rows if isinstance(rows, list) else []
+        total = _parse_total_from_content_range(headers.get("content-range"), len(items))
+        return items, total
+
+    async def get_quotation_detail(
+        self,
+        company_id: UUID,
+        quotation_id: UUID,
+        access_token: str,
+        *,
+        include_internal_notes: bool = False,
+    ) -> dict[str, Any] | None:
+        rows = await self._request(
+            "GET",
+            "/quotations",
+            access_token,
+            params={
+                "id": f"eq.{quotation_id}",
+                "company_id": f"eq.{company_id}",
+                "select": self._quotation_select_clause(include_internal_notes),
+                "limit": "1",
+            },
+        )
+        if not (isinstance(rows, list) and rows):
+            return None
+        header = self._normalize_quotation_row(rows[0], include_internal_notes)
+        sections = await self._request(
+            "GET",
+            "/quotation_sections",
+            access_token,
+            params={
+                "company_id": f"eq.{company_id}",
+                "quotation_id": f"eq.{quotation_id}",
+                "select": "id,company_id,quotation_id,title,description,sort_order",
+                "order": "sort_order.asc,id.asc",
+            },
+        )
+        items = await self._request(
+            "GET",
+            "/quotation_items",
+            access_token,
+            params={
+                "company_id": f"eq.{company_id}",
+                "quotation_id": f"eq.{quotation_id}",
+                "select": (
+                    "id,company_id,quotation_id,section_id,item_type,material_id,service_id,"
+                    "item_code,name,description,hsn_sac_code,unit_name,unit_symbol,"
+                    "quantity,unit_price,discount_type,discount_value,tax_treatment,gst_rate,"
+                    "line_gross,line_item_discount,line_net_amount,line_quote_discount,"
+                    "line_taxable_amount,line_tax_amount,line_total,sort_order"
+                ),
+                "order": "sort_order.asc,id.asc",
+            },
+        )
+        header["sections"] = sections if isinstance(sections, list) else []
+        header["items"] = items if isinstance(items, list) else []
+        return header
+
+    async def save_quotation_draft_rpc(
+        self,
+        company_id: UUID,
+        quotation_id: UUID | None,
+        expected_version: int | None,
+        header: dict[str, Any],
+        sections: list[dict[str, Any]],
+        items: list[dict[str, Any]],
+        internal_notes: str | None,
+        access_token: str,
+    ) -> dict[str, Any]:
+        result = await self._request(
+            "POST",
+            "/rpc/save_quotation_draft",
+            access_token,
+            json_body={
+                "p_company_id": str(company_id),
+                "p_quotation_id": str(quotation_id) if quotation_id else None,
+                "p_expected_version": expected_version,
+                "p_header": header,
+                "p_sections": sections,
+                "p_items": items,
+                "p_internal_notes": internal_notes,
+            },
+        )
+        if isinstance(result, dict) and "id" in result:
+            return result
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Unexpected response while saving quotation draft.",
+        )
+
+    async def set_quotation_active_state(
+        self,
+        company_id: UUID,
+        quotation_id: UUID,
+        is_active: bool,
+        access_token: str,
+    ) -> dict[str, Any] | None:
+        row = await self._request(
+            "POST",
+            "/rpc/set_quotation_active_state",
+            access_token,
+            json_body={
+                "p_company_id": str(company_id),
+                "p_quotation_id": str(quotation_id),
+                "p_is_active": is_active,
+            },
+        )
+        if isinstance(row, dict) and row.get("id"):
+            return row
+        return None
+
+    @staticmethod
     def _service_select_clause(include_cost_price: bool) -> str:
         base = (
             "id,company_id,category_id,unit_id,name,service_code,description,"
@@ -1179,6 +1450,261 @@ class SupabaseRestClient:
             if isinstance(result, dict)
             else {"inserted_count": len(rows), "skipped_duplicate_count": 0}
         )
+
+    @staticmethod
+    def _quotation_select_clause(include_internal_notes: bool) -> str:
+        base_cols = (
+            "id,company_id,customer_id,quotation_number,financial_year,sequence_number,"
+            "status,version,revision_number,source_type,title,project_name,reference_number,"
+            "quotation_date,validity_date,currency_code,"
+            "customer_type_snapshot,customer_name_snapshot,customer_business_name_snapshot,"
+            "customer_contact_person_snapshot,customer_email_snapshot,customer_phone_snapshot,"
+            "customer_billing_address_snapshot,customer_site_address_snapshot,"
+            "customer_city_snapshot,customer_state_snapshot,customer_postal_code_snapshot,"
+            "customer_country_snapshot,customer_tax_id_snapshot,"
+            "company_state,place_of_supply_state,gst_pricing_mode,tax_mode,resolved_tax_supply,"
+            "discount_type,discount_value,gross_subtotal,item_discount_total,"
+            "net_before_quote_discount,quote_discount_amount,taxable_amount,"
+            "tax_amount,cgst_amount,sgst_amount,igst_amount,grand_total,"
+            "payment_terms,terms_and_conditions,customer_notes,"
+            "is_active,created_by,updated_by,created_at,updated_at"
+        )
+        if include_internal_notes:
+            return f"{base_cols},quotation_internal_notes(notes)"
+        return base_cols
+
+    @staticmethod
+    def _normalize_quotation_row(row: dict[str, Any], include_internal_notes: bool) -> dict[str, Any]:
+        normalized = dict(row)
+        notes_rel = normalized.pop("quotation_internal_notes", None)
+        if include_internal_notes:
+            if isinstance(notes_rel, dict):
+                normalized["internal_notes"] = notes_rel.get("notes")
+            elif isinstance(notes_rel, list) and notes_rel:
+                normalized["internal_notes"] = notes_rel[0].get("notes")
+            else:
+                normalized.setdefault("internal_notes", None)
+        return normalized
+
+    async def get_quotation_number_config(
+        self,
+        company_id: UUID,
+        access_token: str,
+    ) -> dict[str, Any] | None:
+        rows = await self._request(
+            "GET",
+            "/quotation_number_configs",
+            access_token,
+            params={
+                "company_id": f"eq.{company_id}",
+                "select": "company_id,prefix,separator,use_financial_year,financial_year_format,sequence_padding,starting_number",
+                "limit": "1",
+            },
+        )
+        if isinstance(rows, list) and rows:
+            return rows[0]
+        return None
+
+    async def get_quotation_number_sequence(
+        self,
+        company_id: UUID,
+        financial_year_key: str,
+        access_token: str,
+    ) -> int:
+        rows = await self._request(
+            "GET",
+            "/quotation_number_sequences",
+            access_token,
+            params={
+                "company_id": f"eq.{company_id}",
+                "financial_year_key": f"eq.{financial_year_key}",
+                "select": "last_number",
+                "limit": "1",
+            },
+        )
+        if isinstance(rows, list) and rows:
+            return int(rows[0].get("last_number", 0))
+        return 0
+
+    async def upsert_quotation_number_config(
+        self,
+        payload: dict[str, Any],
+        access_token: str,
+    ) -> dict[str, Any]:
+        rows = await self._request(
+            "POST",
+            "/quotation_number_configs",
+            access_token,
+            params={"on_conflict": "company_id"},
+            json_body=payload,
+            extra_headers={"Prefer": "resolution=merge-duplicates,return=representation"},
+        )
+        if isinstance(rows, list) and rows:
+            return rows[0]
+        if isinstance(rows, dict):
+            return rows
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Unexpected response while saving quotation numbering settings.",
+        )
+
+    async def list_quotations(
+        self,
+        company_id: UUID,
+        access_token: str,
+        *,
+        page: int = 1,
+        page_size: int = 20,
+        search: str | None = None,
+        status_filter: str = "active",
+        quote_status: str | None = None,
+        customer_id: UUID | None = None,
+        sort_by: str = "quotation_date",
+        sort_dir: str = "desc",
+    ) -> tuple[list[dict[str, Any]], int]:
+        params: dict[str, str] = {
+            "company_id": f"eq.{company_id}",
+            "select": self._quotation_select_clause(False),
+            "limit": str(page_size),
+            "offset": str((page - 1) * page_size),
+            "order": f"{sort_by}.{sort_dir},id.desc",
+        }
+        if status_filter == "active":
+            params["is_active"] = "eq.true"
+        elif status_filter == "archived":
+            params["is_active"] = "eq.false"
+        if quote_status:
+            params["status"] = f"eq.{quote_status}"
+        if customer_id is not None:
+            params["customer_id"] = f"eq.{customer_id}"
+        if search:
+            safe_term = sanitize_postgrest_search(search)
+            if safe_term:
+                params["or"] = (
+                    f"(quotation_number.ilike.*{safe_term}*,"
+                    f"title.ilike.*{safe_term}*,"
+                    f"project_name.ilike.*{safe_term}*,"
+                    f"customer_name_snapshot.ilike.*{safe_term}*,"
+                    f"customer_business_name_snapshot.ilike.*{safe_term}*)"
+                )
+
+        rows, headers = await self._request_with_headers(
+            "GET",
+            "/quotations",
+            access_token,
+            params=params,
+            extra_headers={"Prefer": "count=exact"},
+        )
+        items = rows if isinstance(rows, list) else []
+        total = _parse_total_from_content_range(headers.get("content-range"), len(items))
+        return items, total
+
+    async def get_quotation_detail(
+        self,
+        company_id: UUID,
+        quotation_id: UUID,
+        access_token: str,
+        *,
+        include_internal_notes: bool = False,
+    ) -> dict[str, Any] | None:
+        rows = await self._request(
+            "GET",
+            "/quotations",
+            access_token,
+            params={
+                "id": f"eq.{quotation_id}",
+                "company_id": f"eq.{company_id}",
+                "select": self._quotation_select_clause(include_internal_notes),
+                "limit": "1",
+            },
+        )
+        if not (isinstance(rows, list) and rows):
+            return None
+        header = self._normalize_quotation_row(rows[0], include_internal_notes)
+        sections = await self._request(
+            "GET",
+            "/quotation_sections",
+            access_token,
+            params={
+                "company_id": f"eq.{company_id}",
+                "quotation_id": f"eq.{quotation_id}",
+                "select": "id,company_id,quotation_id,title,description,sort_order",
+                "order": "sort_order.asc,id.asc",
+            },
+        )
+        items = await self._request(
+            "GET",
+            "/quotation_items",
+            access_token,
+            params={
+                "company_id": f"eq.{company_id}",
+                "quotation_id": f"eq.{quotation_id}",
+                "select": (
+                    "id,company_id,quotation_id,section_id,item_type,material_id,service_id,"
+                    "item_code,name,description,hsn_sac_code,unit_name,unit_symbol,"
+                    "quantity,unit_price,discount_type,discount_value,tax_treatment,gst_rate,"
+                    "line_gross,line_item_discount,line_net_amount,line_quote_discount,"
+                    "line_taxable_amount,line_tax_amount,line_total,sort_order"
+                ),
+                "order": "sort_order.asc,id.asc",
+            },
+        )
+        header["sections"] = sections if isinstance(sections, list) else []
+        header["items"] = items if isinstance(items, list) else []
+        return header
+
+    async def save_quotation_draft_rpc(
+        self,
+        company_id: UUID,
+        quotation_id: UUID | None,
+        expected_version: int | None,
+        header: dict[str, Any],
+        sections: list[dict[str, Any]],
+        items: list[dict[str, Any]],
+        internal_notes: str | None,
+        access_token: str,
+    ) -> dict[str, Any]:
+        result = await self._request(
+            "POST",
+            "/rpc/save_quotation_draft",
+            access_token,
+            json_body={
+                "p_company_id": str(company_id),
+                "p_quotation_id": str(quotation_id) if quotation_id else None,
+                "p_expected_version": expected_version,
+                "p_header": header,
+                "p_sections": sections,
+                "p_items": items,
+                "p_internal_notes": internal_notes,
+            },
+        )
+        if isinstance(result, dict) and "id" in result:
+            return result
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Unexpected response while saving quotation draft.",
+        )
+
+    async def set_quotation_active_state(
+        self,
+        company_id: UUID,
+        quotation_id: UUID,
+        is_active: bool,
+        access_token: str,
+    ) -> dict[str, Any] | None:
+        row = await self._request(
+            "POST",
+            "/rpc/set_quotation_active_state",
+            access_token,
+            json_body={
+                "p_company_id": str(company_id),
+                "p_quotation_id": str(quotation_id),
+                "p_is_active": is_active,
+            },
+        )
+        if isinstance(row, dict) and row.get("id"):
+            return row
+        return None
 
 
 def get_supabase_rest_client(

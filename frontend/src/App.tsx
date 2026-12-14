@@ -6,7 +6,6 @@ import { AuthProvider } from '@/context/AuthContext'
 import { TenantProvider } from '@/context/TenantContext'
 import { AccountPage } from '@/pages/AccountPage'
 import { AuthCallbackPage } from '@/pages/AuthCallbackPage'
-import { ComingSoonPage } from '@/pages/ComingSoonPage'
 import { CompanySettingsPage } from '@/pages/CompanySettingsPage'
 import { CustomersPage } from '@/pages/CustomersPage'
 import { DashboardPage } from '@/pages/DashboardPage'
@@ -15,6 +14,8 @@ import { HealthStatusPage } from '@/pages/HealthStatusPage'
 import { LoginPage } from '@/pages/LoginPage'
 import { OnboardingPage } from '@/pages/OnboardingPage'
 import { ProductsPage } from '@/pages/ProductsPage'
+import { QuotationEditorPage } from '@/pages/QuotationEditorPage'
+import { QuotationsPage } from '@/pages/QuotationsPage'
 import { RegisterPage } from '@/pages/RegisterPage'
 import { ResetPasswordPage } from '@/pages/ResetPasswordPage'
 import { ServicesPage } from '@/pages/ServicesPage'
@@ -83,10 +84,27 @@ export function AppRoutes() {
         element={
           <ProtectedRoute>
             <CompanyRequiredRoute>
-              <ComingSoonPage
-                title="Quotations"
-                description="AI-powered electrical quotation drafting, revision tracking, and branded PDF/Word document export will be available here."
-              />
+              <QuotationsPage />
+            </CompanyRequiredRoute>
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/quotations/new"
+        element={
+          <ProtectedRoute>
+            <CompanyRequiredRoute>
+              <QuotationEditorPage />
+            </CompanyRequiredRoute>
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/quotations/:quotationId"
+        element={
+          <ProtectedRoute>
+            <CompanyRequiredRoute>
+              <QuotationEditorPage />
             </CompanyRequiredRoute>
           </ProtectedRoute>
         }

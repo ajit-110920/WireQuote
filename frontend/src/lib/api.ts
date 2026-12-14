@@ -13,6 +13,17 @@ import type {
 } from '@/types/customer'
 import type { HealthStatus } from '@/types/health'
 import type {
+  QuotationDetailResponse,
+  QuotationDraftSavePayload,
+  QuotationListParams,
+  QuotationListResponse,
+  QuotationNumberConfigResponse,
+  QuotationNumberConfigUpdatePayload,
+  QuotationPreviewPayload,
+  QuotationPreviewResponse,
+  QuotationSummaryResponse,
+} from '@/types/quotation'
+import type {
   BootstrapDefaultsResponse,
   MaterialCategoryPayload,
   MaterialCategoryResponse,
@@ -81,7 +92,7 @@ async function extractErrorMessage(
 async function requestJson<T>(
   path: string,
   options: {
-    method: 'GET' | 'POST' | 'PATCH'
+    method: 'GET' | 'POST' | 'PUT' | 'PATCH'
     accessToken: string
     companyId?: string
     body?: unknown
@@ -1001,5 +1012,159 @@ export async function exportServicesExcel(
     companyId,
     'wirequote-services-export.xlsx',
     'Failed to export services catalogue',
+  )
+}
+
+export async function fetchQuotationNumbering(
+  accessToken: string,
+  companyId: string,
+  signal?: AbortSignal,
+): Promise<QuotationNumberConfigResponse> {
+  return requestJson<QuotationNumberConfigResponse>('/api/v1/quotations/numbering', {
+    method: 'GET',
+    accessToken,
+    companyId,
+    fallbackError: 'Failed to load quotation numbering settings',
+    signal,
+  })
+}
+
+export async function updateQuotationNumbering(
+  accessToken: string,
+  companyId: string,
+  payload: QuotationNumberConfigUpdatePayload,
+): Promise<QuotationNumberConfigResponse> {
+  return requestJson<QuotationNumberConfigResponse>('/api/v1/quotations/numbering', {
+    method: 'PATCH',
+    accessToken,
+    companyId,
+    body: payload,
+    fallbackError: 'Failed to update quotation numbering settings',
+  })
+}
+
+export async function calculateQuotationPreview(
+  accessToken: string,
+  companyId: string,
+  payload: QuotationPreviewPayload,
+  signal?: AbortSignal,
+): Promise<QuotationPreviewResponse> {
+  return requestJson<QuotationPreviewResponse>('/api/v1/quotations/calculate', {
+    method: 'POST',
+    accessToken,
+    companyId,
+    body: payload,
+    fallbackError: 'Failed to calculate quotation totals',
+    signal,
+  })
+}
+
+export async function fetchQuotations(
+  accessToken: string,
+  companyId: string,
+  params: QuotationListParams = {},
+  signal?: AbortSignal,
+): Promise<QuotationListResponse> {
+  const query = new URLSearchParams()
+  if (params.page) query.set('page', String(params.page))
+  if (params.page_size) query.set('page_size', String(params.page_size))
+  if (params.search?.trim()) query.set('search', params.search.trim())
+  if (params.status) query.set('status', params.status)
+  if (params.quote_status) query.set('quote_status', params.quote_status)
+  if (params.sort_by) query.set('sort_by', params.sort_by)
+  if (params.sort_dir) query.set('sort_dir', params.sort_dir)
+
+  const qs = query.toString()
+  return requestJson<QuotationListResponse>(
+    `/api/v1/quotations${qs ? `?${qs}` : ''}`,
+    {
+      method: 'GET',
+      accessToken,
+      companyId,
+      fallbackError: 'Failed to load quotations',
+      signal,
+    },
+  )
+}
+
+export async function fetchQuotationDetail(
+  accessToken: string,
+  companyId: string,
+  quotationId: string,
+  signal?: AbortSignal,
+): Promise<QuotationDetailResponse> {
+  return requestJson<QuotationDetailResponse>(
+    `/api/v1/quotations/${encodeURIComponent(quotationId)}`,
+    {
+      method: 'GET',
+      accessToken,
+      companyId,
+      fallbackError: 'Failed to load quotation details',
+      signal,
+    },
+  )
+}
+
+export async function createQuotationDraft(
+  accessToken: string,
+  companyId: string,
+  payload: QuotationDraftSavePayload,
+): Promise<QuotationDetailResponse> {
+  return requestJson<QuotationDetailResponse>('/api/v1/quotations', {
+    method: 'POST',
+    accessToken,
+    companyId,
+    body: payload,
+    fallbackError: 'Failed to create draft quotation',
+  })
+}
+
+export async function updateQuotationDraft(
+  accessToken: string,
+  companyId: string,
+  quotationId: string,
+  payload: QuotationDraftSavePayload,
+): Promise<QuotationDetailResponse> {
+  return requestJson<QuotationDetailResponse>(
+    `/api/v1/quotations/${encodeURIComponent(quotationId)}`,
+    {
+      method: 'PUT',
+      accessToken,
+      companyId,
+      body: payload,
+      fallbackError: 'Failed to save draft quotation',
+    },
+  )
+}
+
+export async function archiveQuotation(
+  accessToken: string,
+  companyId: string,
+  quotationId: string,
+): Promise<QuotationSummaryResponse> {
+  return requestJson<QuotationSummaryResponse>(
+    `/api/v1/quotations/${encodeURIComponent(quotationId)}/archive`,
+    {
+      method: 'POST',
+      accessToken,
+      companyId,
+      fallbackError: 'Failed to archive quotation',
+    },
+  )
+}
+
+export async function restoreQuotation(
+  accessToken: string,
+  companyId: string,
+  quotationId: string,
+): Promise<QuotationSummaryResponse> {
+  return requestJson<QuotationSummaryResponse>(
+    `/api/v1/quotations/${encodeURIComponent(quotationId)}/restore`,
+    {
+      method: 'POST',
+      accessToken,
+      companyId,
+      fallbackError: 'Failed to restore quotation',
+    },
   )
 }

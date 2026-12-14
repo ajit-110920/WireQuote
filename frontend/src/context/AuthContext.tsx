@@ -2,6 +2,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react'
@@ -69,6 +70,7 @@ export function AuthProvider({ children, supabaseClient }: AuthProviderProps) {
   const [backendError, setBackendError] = useState<string | null>(null)
   const [syncedToken, setSyncedToken] = useState<string | null>(null)
   const [manualSyncing, setManualSyncing] = useState<boolean>(false)
+  const authEpochRef = useRef<number>(0)
 
   useEffect(() => {
     if (!client) {
@@ -76,6 +78,7 @@ export function AuthProvider({ children, supabaseClient }: AuthProviderProps) {
     }
 
     let active = true
+    const initialEpoch = authEpochRef.current
 
     const {
       data: { subscription },
@@ -83,6 +86,7 @@ export function AuthProvider({ children, supabaseClient }: AuthProviderProps) {
       if (!active) {
         return
       }
+      authEpochRef.current += 1
       setAuthEvent(event)
       setSession(nextSession)
       if (!nextSession) {
@@ -96,16 +100,22 @@ export function AuthProvider({ children, supabaseClient }: AuthProviderProps) {
     client.auth
       .getSession()
       .then(({ data, error }) => {
-        if (!active) {
+        if (!active || authEpochRef.current !== initialEpoch) {
+          if (active) {
+            setLoading(false)
+          }
           return
         }
         if (!error) {
-          setSession((current) => current ?? data.session)
+          setSession(data.session)
         }
         setLoading(false)
       })
       .catch(() => {
-        if (!active) {
+        if (!active || authEpochRef.current !== initialEpoch) {
+          if (active) {
+            setLoading(false)
+          }
           return
         }
         setSession(null)
@@ -222,6 +232,7 @@ export function AuthProvider({ children, supabaseClient }: AuthProviderProps) {
             needsEmailVerification: isUnconfirmed,
           }
         }
+        authEpochRef.current += 1
         setSession(data.session)
         return { error: null, needsEmailVerification: false }
       } catch (error: unknown) {
@@ -265,6 +276,7 @@ export function AuthProvider({ children, supabaseClient }: AuthProviderProps) {
         }
 
         if (data.session) {
+          authEpochRef.current += 1
           setSession(data.session)
         }
 
@@ -374,6 +386,7 @@ export function AuthProvider({ children, supabaseClient }: AuthProviderProps) {
   )
 
   const signOut = useCallback(async () => {
+    authEpochRef.current += 1
     if (client) {
       await client.auth.signOut()
     }
@@ -384,6 +397,9 @@ export function AuthProvider({ children, supabaseClient }: AuthProviderProps) {
     setAuthEvent(null)
   }, [client])
 
+  const effectiveBackendAuth =
+    accessToken && syncedToken === accessToken ? backendAuth : null
+
   const value = useMemo<AuthContextValue>(
     () => ({
       isConfigured,
@@ -391,7 +407,7 @@ export function AuthProvider({ children, supabaseClient }: AuthProviderProps) {
       user: session?.user ?? null,
       authEvent,
       loading,
-      backendAuth,
+      backendAuth: effectiveBackendAuth,
       backendLoading,
       backendError,
       signInWithPassword,
@@ -407,7 +423,7 @@ export function AuthProvider({ children, supabaseClient }: AuthProviderProps) {
       session,
       authEvent,
       loading,
-      backendAuth,
+      effectiveBackendAuth,
       backendLoading,
       backendError,
       signInWithPassword,

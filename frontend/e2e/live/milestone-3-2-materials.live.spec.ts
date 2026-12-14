@@ -31,7 +31,10 @@ test.describe('Milestone 3.2 Products & Materials E2E (Live Supabase + FastAPI)'
     const userId = userData.user?.id
     expect(userId).toBeTruthy()
 
-    const runSellingPrice = `499.${String(Date.now()).slice(-2)}`
+    const nowMs = Date.now()
+    const centsA = (Math.floor(nowMs / 10) % 9) + 1
+    const centsB = (nowMs % 8) + 1
+    const runSellingPrice = `499.${centsA}${centsB}`
     let dedicatedMaterialId: string | null = null
     let primaryCompanyId: string | null = null
     let secondaryCompanyId: string | null = null

@@ -125,6 +125,65 @@ export interface MockService {
   updated_at: string
 }
 
+export interface MockQuotationNumberConfig {
+  company_id: string
+  prefix: string
+  separator: string
+  use_financial_year: boolean
+  financial_year_format: 'YY-YY' | 'YYYY-YY'
+  sequence_padding: number
+  starting_number: number
+}
+
+export interface MockQuotation {
+  id: string
+  company_id: string
+  customer_id: string
+  quotation_number: string
+  financial_year: string | null
+  sequence_number: number
+  status: string
+  version: number
+  title: string
+  project_name: string | null
+  reference_number: string | null
+  quotation_date: string
+  validity_date: string | null
+  currency_code: string
+  customer_type_snapshot: string
+  customer_name_snapshot: string
+  customer_business_name_snapshot: string | null
+  customer_state_snapshot: string | null
+  company_state: string | null
+  place_of_supply_state: string | null
+  gst_pricing_mode: 'exclusive' | 'inclusive'
+  tax_mode: 'auto' | 'cgst_sgst' | 'igst'
+  resolved_tax_supply: 'cgst_sgst' | 'igst' | 'unassigned'
+  discount_type: 'none' | 'percentage' | 'fixed'
+  discount_value: string
+  gross_subtotal: string
+  item_discount_total: string
+  net_before_quote_discount: string
+  quote_discount_amount: string
+  taxable_amount: string
+  tax_amount: string
+  cgst_amount: string
+  sgst_amount: string
+  igst_amount: string
+  grand_total: string
+  payment_terms: string | null
+  terms_and_conditions: string | null
+  customer_notes: string | null
+  internal_notes: string | null
+  sections: Array<Record<string, unknown>>
+  items: Array<Record<string, unknown>>
+  is_active: boolean
+  created_by: string
+  updated_by: string
+  created_at: string
+  updated_at: string
+}
+
 export interface MockBackendState {
   userId: string
   email: string
@@ -138,6 +197,9 @@ export interface MockBackendState {
   materials: MockMaterial[]
   serviceCategories: MockServiceCategory[]
   services: MockService[]
+  quotationNumberConfigs: Map<string, MockQuotationNumberConfig>
+  quotationSequences: Map<string, number>
+  quotations: MockQuotation[]
   storageObjects: Map<string, Buffer>
   deletedStoragePaths: string[]
   lastCompanyHeaders: string[]
@@ -175,6 +237,7 @@ export async function installMockBackend(
   let materialSeq = 0
   let serviceCategorySeq = 0
   let serviceSeq = 0
+  let quotationSeq = 0
 
   const state: MockBackendState = {
     userId,
@@ -189,6 +252,9 @@ export async function installMockBackend(
     materials: [],
     serviceCategories: [],
     services: [],
+    quotationNumberConfigs: new Map(),
+    quotationSequences: new Map(),
+    quotations: [],
     storageObjects: new Map(),
     deletedStoragePaths: [],
     lastCompanyHeaders: [],
@@ -1673,6 +1739,351 @@ export async function installMockBackend(
           updated_at: new Date().toISOString(),
         }
         await fulfillJson(route, 200, serializeService(state.services[idx]))
+        return
+      }
+    }
+
+    if (
+      pathname === '/api/v1/quotations' ||
+      pathname.startsWith('/api/v1/quotations/')
+    ) {
+      const companyId = request.headers()['x-company-id']
+      if (!companyId) {
+        await fulfillJson(route, 400, { detail: 'X-Company-ID required' })
+        return
+      }
+      state.lastCompanyHeaders.push(companyId)
+      const membership = state.memberships.find(
+        (m) => m.company_id === companyId && m.is_active,
+      )
+      const company = state.companies.get(companyId)
+      if (!membership || !company) {
+        await fulfillJson(route, 403, {
+          detail: 'You do not have access to the requested company.',
+        })
+        return
+      }
+      const isAdmin = ['owner', 'admin'].includes(membership.role)
+      const isEditor = ['owner', 'admin', 'estimator'].includes(membership.role)
+
+      const getNumCfg = (): MockQuotationNumberConfig =>
+        state.quotationNumberConfigs.get(companyId) ?? {
+          company_id: companyId,
+          prefix: company.quote_prefix || 'WQ-',
+          separator: '-',
+          use_financial_year: true,
+          financial_year_format: 'YY-YY',
+          sequence_padding: 4,
+          starting_number: 1,
+        }
+
+      const computeMockCalc = (body: Record<string, unknown>) => {
+        const pricingMode = (body.gst_pricing_mode as 'exclusive' | 'inclusive') ?? 'exclusive'
+        const taxMode = (body.tax_mode as 'auto' | 'cgst_sgst' | 'igst') ?? 'auto'
+        const cState = String(body.company_state ?? '').trim().toLowerCase()
+        const pState = String(body.place_of_supply_state ?? '').trim().toLowerCase()
+        const resolvedSupply: 'cgst_sgst' | 'igst' | 'unassigned' =
+          taxMode === 'cgst_sgst'
+            ? 'cgst_sgst'
+            : taxMode === 'igst'
+              ? 'igst'
+              : cState && pState
+                ? cState === pState
+                  ? 'cgst_sgst'
+                  : 'igst'
+                : 'unassigned'
+
+        const rawItems = (body.items as Array<Record<string, unknown>>) ?? []
+        const preLines = rawItems.map((it) => {
+          const qty = Number(it.quantity ?? 0)
+          const price = Number(it.unit_price ?? 0)
+          const dType = String(it.discount_type ?? 'none')
+          const dVal = Number(it.discount_value ?? 0)
+          const gst = it.tax_treatment === 'taxable' ? Number(it.gst_rate ?? 0) : 0
+          const ext = Math.round(qty * price * 100) / 100
+          const disc =
+            dType === 'percentage'
+              ? Math.round(ext * (dVal / 100) * 100) / 100
+              : dType === 'fixed'
+                ? Math.min(ext, Math.round(dVal * 100) / 100)
+                : 0
+          const netRaw = ext - disc
+          if (pricingMode === 'inclusive' && gst > 0) {
+            const div = 1 + gst / 100
+            const grossEx = Math.round((ext / div) * 100) / 100
+            const netEx = Math.round((netRaw / div) * 100) / 100
+            return { gross: grossEx, disc: grossEx - netEx, net: netEx, gst, treatment: it.tax_treatment }
+          }
+          return { gross: ext, disc, net: netRaw, gst, treatment: it.tax_treatment }
+        })
+
+        const grossSub = preLines.reduce((a, l) => a + l.gross, 0)
+        const itemDisc = preLines.reduce((a, l) => a + l.disc, 0)
+        const netSub = preLines.reduce((a, l) => a + l.net, 0)
+        const qdType = String(body.discount_type ?? 'none')
+        const qdVal = Number(body.discount_value ?? 0)
+        const quoteDisc =
+          qdType === 'percentage'
+            ? Math.round(netSub * (qdVal / 100) * 100) / 100
+            : qdType === 'fixed'
+              ? Math.min(netSub, Math.round(qdVal * 100) / 100)
+              : 0
+
+        const itemsOut = preLines.map((l) => {
+          const qShare =
+            netSub > 0 ? Math.round((quoteDisc * (l.net / netSub)) * 100) / 100 : 0
+          const taxable = Math.max(0, Math.round((l.net - qShare) * 100) / 100)
+          const tax =
+            l.treatment === 'taxable'
+              ? Math.round(taxable * (l.gst / 100) * 100) / 100
+              : 0
+          return {
+            line_gross: l.gross.toFixed(2),
+            line_item_discount: l.disc.toFixed(2),
+            line_net_amount: l.net.toFixed(2),
+            line_quote_discount: qShare.toFixed(2),
+            line_taxable_amount: taxable.toFixed(2),
+            line_tax_amount: tax.toFixed(2),
+            line_total: (taxable + tax).toFixed(2),
+          }
+        })
+        const taxableTotal = itemsOut.reduce((a, l) => a + Number(l.line_taxable_amount), 0)
+        const taxTotal = itemsOut.reduce((a, l) => a + Number(l.line_tax_amount), 0)
+        const cgst =
+          resolvedSupply === 'cgst_sgst' ? Math.round((taxTotal / 2) * 100) / 100 : 0
+        const sgst = resolvedSupply === 'cgst_sgst' ? taxTotal - cgst : 0
+        const igst = resolvedSupply === 'igst' ? taxTotal : 0
+        return {
+          gst_pricing_mode: pricingMode,
+          tax_mode: taxMode,
+          resolved_tax_supply: resolvedSupply,
+          discount_type: qdType as 'none' | 'percentage' | 'fixed',
+          discount_value: qdVal.toFixed(2),
+          gross_subtotal: grossSub.toFixed(2),
+          item_discount_total: itemDisc.toFixed(2),
+          net_before_quote_discount: netSub.toFixed(2),
+          quote_discount_amount: quoteDisc.toFixed(2),
+          taxable_amount: taxableTotal.toFixed(2),
+          tax_amount: taxTotal.toFixed(2),
+          cgst_amount: cgst.toFixed(2),
+          sgst_amount: sgst.toFixed(2),
+          igst_amount: igst.toFixed(2),
+          grand_total: (taxableTotal + taxTotal).toFixed(2),
+          items: itemsOut,
+        }
+      }
+
+      if (pathname === '/api/v1/quotations/numbering') {
+        if (request.method() === 'GET') {
+          const cfg = getNumCfg()
+          const seqKey = `${companyId}:FY`
+          const nextSeq = Math.max((state.quotationSequences.get(seqKey) ?? 0) + 1, cfg.starting_number)
+          const fyPart = cfg.use_financial_year ? `26-27${cfg.separator || '-'}` : ''
+          await fulfillJson(route, 200, {
+            ...cfg,
+            next_sequence_number: nextSeq,
+            next_number_preview: `${cfg.prefix}${fyPart}${String(nextSeq).padStart(cfg.sequence_padding, '0')}`,
+          })
+          return
+        }
+        if (request.method() === 'PATCH') {
+          if (!isAdmin) {
+            await fulfillJson(route, 403, { detail: 'Admin required.' })
+            return
+          }
+          const body = request.postDataJSON() as Record<string, unknown>
+          const updated: MockQuotationNumberConfig = {
+            company_id: companyId,
+            prefix: String(body.prefix ?? 'WQ-'),
+            separator: String(body.separator ?? '-'),
+            use_financial_year: Boolean(body.use_financial_year ?? true),
+            financial_year_format: (body.financial_year_format as 'YY-YY' | 'YYYY-YY') ?? 'YY-YY',
+            sequence_padding: Number(body.sequence_padding ?? 4),
+            starting_number: Number(body.starting_number ?? 1),
+          }
+          state.quotationNumberConfigs.set(companyId, updated)
+          const seqKey = `${companyId}:FY`
+          const nextSeq = Math.max((state.quotationSequences.get(seqKey) ?? 0) + 1, updated.starting_number)
+          const fyPart = updated.use_financial_year ? `26-27${updated.separator || '-'}` : ''
+          await fulfillJson(route, 200, {
+            ...updated,
+            next_sequence_number: nextSeq,
+            next_number_preview: `${updated.prefix}${fyPart}${String(nextSeq).padStart(updated.sequence_padding, '0')}`,
+          })
+          return
+        }
+      }
+
+      if (pathname === '/api/v1/quotations/calculate' && request.method() === 'POST') {
+        const body = request.postDataJSON() as Record<string, unknown>
+        await fulfillJson(route, 200, computeMockCalc(body))
+        return
+      }
+
+      if (pathname === '/api/v1/quotations' && request.method() === 'GET') {
+        const st = url.searchParams.get('status') ?? 'active'
+        const search = (url.searchParams.get('search') ?? '').trim().toLowerCase()
+        const filtered = state.quotations.filter((q) => {
+          if (q.company_id !== companyId) return false
+          if (st === 'active' && !q.is_active) return false
+          if (st === 'archived' && q.is_active) return false
+          if (search) {
+            const hay = `${q.quotation_number} ${q.title} ${q.customer_name_snapshot}`.toLowerCase()
+            if (!hay.includes(search)) return false
+          }
+          return true
+        })
+        await fulfillJson(route, 200, {
+          items: filtered,
+          total: filtered.length,
+          page: 1,
+          page_size: 10,
+          total_pages: 1,
+        })
+        return
+      }
+
+      if (pathname === '/api/v1/quotations' && request.method() === 'POST') {
+        if (!isEditor) {
+          await fulfillJson(route, 403, { detail: 'Insufficient permissions.' })
+          return
+        }
+        const body = request.postDataJSON() as Record<string, unknown>
+        const cust = state.customers.find(
+          (c) => c.id === body.customer_id && c.company_id === companyId,
+        )
+        if (!cust) {
+          await fulfillJson(route, 422, { detail: 'Customer not in company.' })
+          return
+        }
+        const cfg = getNumCfg()
+        const seqKey = `${companyId}:FY`
+        const seqNum = Math.max((state.quotationSequences.get(seqKey) ?? 0) + 1, cfg.starting_number)
+        state.quotationSequences.set(seqKey, seqNum)
+        const fyPart = cfg.use_financial_year ? `26-27${cfg.separator || '-'}` : ''
+        const quoteNumber = `${cfg.prefix}${fyPart}${String(seqNum).padStart(cfg.sequence_padding, '0')}`
+        quotationSeq += 1
+        const qid = `ffffffff-0000-0000-0000-${String(quotationSeq).padStart(12, '0')}`
+        const calc = computeMockCalc(body)
+        const now = new Date().toISOString()
+        const sectionsIn = ((body.sections as Array<Record<string, unknown>>) ?? []).map((s, idx) => ({
+          id: (s.id as string | null) ?? `sec-${quotationSeq}-${idx}`,
+          company_id: companyId,
+          quotation_id: qid,
+          title: String(s.title ?? ''),
+          description: (s.description as string | null) ?? null,
+          sort_order: idx,
+        }))
+        const itemsIn = ((body.items as Array<Record<string, unknown>>) ?? []).map((it, idx) => ({
+          id: `qit-${quotationSeq}-${idx}`,
+          company_id: companyId,
+          quotation_id: qid,
+          section_id: (it.section_id as string | null) ?? null,
+          ...it,
+          ...calc.items[idx],
+          sort_order: idx,
+        }))
+        const created: MockQuotation = {
+          id: qid,
+          company_id: companyId,
+          customer_id: cust.id,
+          quotation_number: quoteNumber,
+          financial_year: cfg.use_financial_year ? '26-27' : null,
+          sequence_number: seqNum,
+          status: 'draft',
+          version: 1,
+          title: String(body.title ?? ''),
+          project_name: (body.project_name as string | null) ?? null,
+          reference_number: (body.reference_number as string | null) ?? null,
+          quotation_date: String(body.quotation_date ?? '2026-12-14'),
+          validity_date: (body.validity_date as string | null) ?? null,
+          currency_code: company.currency_code,
+          customer_type_snapshot: cust.customer_type,
+          customer_name_snapshot: cust.name,
+          customer_business_name_snapshot: cust.business_name,
+          customer_state_snapshot: cust.state,
+          company_state: (body.company_state as string | null) ?? null,
+          place_of_supply_state: (body.place_of_supply_state as string | null) ?? cust.state,
+          ...calc,
+          payment_terms: (body.payment_terms as string | null) ?? null,
+          terms_and_conditions: (body.terms_and_conditions as string | null) ?? company.terms_and_conditions,
+          customer_notes: (body.customer_notes as string | null) ?? null,
+          internal_notes: isEditor ? ((body.internal_notes as string | null) ?? null) : null,
+          sections: sectionsIn,
+          items: itemsIn,
+          is_active: true,
+          created_by: state.userId,
+          updated_by: state.userId,
+          created_at: now,
+          updated_at: now,
+        }
+        state.quotations.push(created)
+        const resp = isEditor ? created : { ...created, internal_notes: undefined }
+        await fulfillJson(route, 201, resp)
+        return
+      }
+
+      const parts = pathname.split('/')
+      const quoteId = parts[4] ?? ''
+      const action = parts[5] ?? ''
+      const idx = state.quotations.findIndex(
+        (q) => q.id === quoteId && q.company_id === companyId,
+      )
+      if (idx === -1) {
+        await fulfillJson(route, 404, { detail: 'Quotation not found.' })
+        return
+      }
+      if (!action && request.method() === 'GET') {
+        const q = state.quotations[idx]
+        const copy = { ...q }
+        if (!isEditor) {
+          delete (copy as Partial<MockQuotation>).internal_notes
+        }
+        await fulfillJson(route, 200, copy)
+        return
+      }
+      if (!action && (request.method() === 'PUT' || request.method() === 'PATCH')) {
+        if (!isEditor) {
+          await fulfillJson(route, 403, { detail: 'Insufficient permissions.' })
+          return
+        }
+        const body = request.postDataJSON() as Record<string, unknown>
+        if (Number(body.expected_version) !== state.quotations[idx].version) {
+          await fulfillJson(route, 409, {
+            detail: 'This quotation was modified by another session. Reload before saving.',
+          })
+          return
+        }
+        const calc = computeMockCalc(body)
+        state.quotations[idx] = {
+          ...state.quotations[idx],
+          version: state.quotations[idx].version + 1,
+          title: String(body.title ?? state.quotations[idx].title),
+          project_name: (body.project_name as string | null) ?? null,
+          company_state: (body.company_state as string | null) ?? null,
+          place_of_supply_state: (body.place_of_supply_state as string | null) ?? null,
+          ...calc,
+          internal_notes: (body.internal_notes as string | null) ?? null,
+          items: ((body.items as Array<Record<string, unknown>>) ?? []).map((it, i) => ({
+            id: `qit-${idx}-${i}`,
+            company_id: companyId,
+            quotation_id: quoteId,
+            ...it,
+            ...calc.items[i],
+            sort_order: i,
+          })),
+          updated_at: new Date().toISOString(),
+        }
+        await fulfillJson(route, 200, state.quotations[idx])
+        return
+      }
+      if ((action === 'archive' || action === 'restore') && request.method() === 'POST') {
+        if (!isAdmin) {
+          await fulfillJson(route, 403, { detail: 'Admin required.' })
+          return
+        }
+        state.quotations[idx].is_active = action === 'restore'
+        await fulfillJson(route, 200, state.quotations[idx])
         return
       }
     }

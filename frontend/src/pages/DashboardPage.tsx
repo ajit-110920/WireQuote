@@ -18,10 +18,10 @@ const WORKSPACE_MODULES = [
   {
     to: '/quotations',
     title: 'Quotations',
-    status: 'Coming Soon' as const,
-    cta: 'View module status',
+    status: 'Active' as const,
+    cta: 'Open Quotations',
     description:
-      'AI-assisted electrical estimating, revision history, and PDF/Word export.',
+      'Create sectioned electrical quotations with customer snapshots, GST breakdown, and atomic quote numbering.',
   },
   {
     to: '/products',

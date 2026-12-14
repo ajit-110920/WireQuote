@@ -11,6 +11,9 @@ VERIFICATION_3_2_FILE = REPO_ROOT / "supabase" / "verification" / "verify_milest
 VERIFICATION_3_3_FILE = REPO_ROOT / "supabase" / "verification" / "verify_milestone_3_3.sql"
 AUDIT_0007_FILE = REPO_ROOT / "supabase" / "verification" / "audit_materials_duplicates_pre_0007.sql"
 VERIFICATION_0007_FILE = REPO_ROOT / "supabase" / "verification" / "verify_0007_materials_duplicate_protection.sql"
+VERIFICATION_3_4_FILE = REPO_ROOT / "supabase" / "verification" / "verify_milestone_3_4.sql"
+AUDIT_0009_FILE = REPO_ROOT / "supabase" / "verification" / "audit_quotations_pre_0009.sql"
+VERIFICATION_0009_FILE = REPO_ROOT / "supabase" / "verification" / "verify_0009_quotation_financial_integrity.sql"
 
 
 def test_migration_files_exist_in_order() -> None:
@@ -22,6 +25,8 @@ def test_migration_files_exist_in_order() -> None:
         "0005_materials_catalogue.sql",
         "0006_services_catalogue.sql",
         "0007_materials_duplicate_protection.sql",
+        "0008_quotations.sql",
+        "0009_quotation_financial_integrity.sql",
     ]
     for filename in expected:
         assert (MIGRATIONS_DIR / filename).is_file(), f"Missing {filename}"
@@ -31,6 +36,9 @@ def test_migration_files_exist_in_order() -> None:
     assert VERIFICATION_3_3_FILE.is_file()
     assert AUDIT_0007_FILE.is_file()
     assert VERIFICATION_0007_FILE.is_file()
+    assert VERIFICATION_3_4_FILE.is_file()
+    assert AUDIT_0009_FILE.is_file()
+    assert VERIFICATION_0009_FILE.is_file()
 
 
 def test_all_public_tables_have_rls_enabled_and_explicit_grants() -> None:
@@ -120,3 +128,56 @@ def test_0007_materials_duplicate_protection_and_read_only_audit() -> None:
     assert "p_skip_duplicates boolean DEFAULT false" in m0007_sql
     assert "REVOKE ALL ON FUNCTION public.import_materials_batch(uuid, jsonb, boolean) FROM PUBLIC, anon;" in m0007_sql
     assert "GRANT EXECUTE ON FUNCTION public.import_materials_batch(uuid, jsonb, boolean) TO authenticated;" in m0007_sql
+
+
+def test_quotations_migration_enforces_rls_snapshots_atomic_numbering_and_concurrency() -> None:
+    m0008_sql = (MIGRATIONS_DIR / "0008_quotations.sql").read_text(encoding="utf-8")
+    verify_sql = VERIFICATION_3_4_FILE.read_text(encoding="utf-8")
+
+    for table in (
+        "quotation_number_configs",
+        "quotation_number_sequences",
+        "quotations",
+        "quotation_internal_notes",
+        "quotation_sections",
+        "quotation_items",
+    ):
+        assert f"ALTER TABLE public.{table} ENABLE ROW LEVEL SECURITY;" in m0008_sql
+        assert table in verify_sql
+
+    assert "REVOKE ALL ON TABLE" in m0008_sql
+    assert "GRANT SELECT ON TABLE public.quotation_number_sequences TO authenticated;" in m0008_sql
+    assert "uq_customers_company_id UNIQUE (company_id, id)" in m0008_sql
+    assert "fk_quotations_company_customer" in m0008_sql
+    assert "fk_quotation_items_company_material" in m0008_sql
+    assert "fk_quotation_items_company_service" in m0008_sql
+    assert "ON CONFLICT (company_id, financial_year_key) DO UPDATE" in m0008_sql
+    assert "USING ERRCODE = '40001'" in m0008_sql
+    assert "public.can_edit_company_quotations(company_id)" in m0008_sql
+    assert "GRANT EXECUTE ON FUNCTION public.save_quotation_draft(" in m0008_sql
+    assert "ROLLBACK;" in verify_sql
+
+
+def test_0009_quotation_financial_integrity_and_verification() -> None:
+    m0009_sql = (MIGRATIONS_DIR / "0009_quotation_financial_integrity.sql").read_text(encoding="utf-8")
+    audit_sql = AUDIT_0009_FILE.read_text(encoding="utf-8")
+    verify_sql = VERIFICATION_0009_FILE.read_text(encoding="utf-8")
+
+    # Pre-0009 audit must remain strictly read-only
+    for keyword in ("INSERT ", "UPDATE ", "DELETE ", "ALTER ", "DROP "):
+        assert keyword not in audit_sql.upper()
+
+    assert "chk_quotation_items_line_math" in m0009_sql
+    assert "chk_quotations_totals_math" in m0009_sql
+    assert "REVOKE INSERT, UPDATE ON TABLE" in m0009_sql
+    assert "public.quotations," in m0009_sql
+    assert "wirequote.in_save_quotation_draft" not in m0009_sql
+    assert "CREATE OR REPLACE FUNCTION public.set_quotation_active_state(" in m0009_sql
+    assert "GRANT EXECUTE ON FUNCTION public.set_quotation_active_state(uuid, uuid, boolean) TO authenticated;" in m0009_sql
+    assert "public.is_company_admin(p_company_id)" in m0009_sql
+    assert "refresh_customer_snapshot" in m0009_sql
+    assert "SECURITY DEFINER" in m0009_sql
+    assert "SET search_path = ''" in m0009_sql
+    assert "ROLLBACK;" in verify_sql
+    assert "Direct UPDATE on quotations must be denied by PostgreSQL privileges" in verify_sql
+    assert "Original Snapshot Name" in verify_sql
