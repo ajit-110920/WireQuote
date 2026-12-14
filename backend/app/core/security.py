@@ -111,6 +111,7 @@ class SupabaseJWTVerifier:
                 algorithms=allowed_algs,
                 audience=self._settings.supabase_jwt_audience,
                 issuer=issuer,
+                leeway=10,
                 options={
                     "require": ["exp", "sub", "aud", "iss"],
                     "verify_signature": True,

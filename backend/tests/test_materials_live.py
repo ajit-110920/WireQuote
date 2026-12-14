@@ -325,6 +325,171 @@ def test_live_supabase_materials_cost_confidentiality_fks_and_rbac() -> None:
                 == 422
             )
 
+            # 3c. Uncoded duplicate protection, legitimate variants, rollback & independent-connection concurrency (Migration 0007)
+            from concurrent.futures import ThreadPoolExecutor
+
+            wb_uncoded = Workbook()
+            ws_unc = wb_uncoded.active
+            ws_unc.append(["name", "brand", "model_number", "specifications", "selling_price"])
+            ws_unc.append(["WireQuote E2E Uncoded Variant", "Polycab", "M-100", "2.5 sqmm Red", "110.00"])
+            unc_buf = BytesIO()
+            wb_uncoded.save(unc_buf)
+            prev_unc = api_client.post(
+                "/api/v1/materials/import/preview",
+                headers=owner_a_headers,
+                files={"file": ("uncoded.xlsx", unc_buf.getvalue(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+            )
+            assert prev_unc.status_code == 200
+            unc_raw = prev_unc.json()["rows"][0]
+            unc_confirm_row = {
+                k: unc_raw[k]
+                for k in ("row_number", "category_id", "unit_id", "name", "material_code", "brand", "model_number", "specifications", "description", "purchase_price", "selling_price", "gst_rate", "hsn_code")
+                if k in unc_raw
+            }
+            if unc_raw["status"] == "valid":
+                assert api_client.post("/api/v1/materials/import/confirm", headers=owner_a_headers, json={"rows": [unc_confirm_row], "skip_duplicates": False}).json()["inserted_count"] == 1
+
+            # Legitimate variants differing by brand, model_number, specifications, or distinct material_code MUST succeed
+            wb_variants = Workbook()
+            ws_var = wb_variants.active
+            ws_var.append(["name", "material_code", "brand", "model_number", "specifications", "selling_price"])
+            ws_var.append(["WireQuote E2E Uncoded Variant", "", "Havells", "M-100", "2.5 sqmm Red", "112.00"])
+            ws_var.append(["WireQuote E2E Uncoded Variant", "", "Polycab", "M-101", "2.5 sqmm Red", "114.00"])
+            ws_var.append(["WireQuote E2E Uncoded Variant", "", "Polycab", "M-100", "4.0 sqmm Black", "116.00"])
+            ws_var.append(["WireQuote E2E Uncoded Variant", "WQ-E2E-MAT-VAR-01", "Polycab", "M-100", "2.5 sqmm Red", "118.00"])
+            var_buf = BytesIO()
+            wb_variants.save(var_buf)
+            prev_var = api_client.post(
+                "/api/v1/materials/import/preview",
+                headers=owner_a_headers,
+                files={"file": ("variants.xlsx", var_buf.getvalue(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+            )
+            assert prev_var.status_code == 200
+            for var_raw in prev_var.json()["rows"]:
+                assert var_raw["status"] in ("valid", "duplicate_existing")
+            valid_var_rows = [
+                {
+                    k: r[k]
+                    for k in ("row_number", "category_id", "unit_id", "name", "material_code", "brand", "model_number", "specifications", "description", "purchase_price", "selling_price", "gst_rate", "hsn_code")
+                    if k in r
+                }
+                for r in prev_var.json()["rows"]
+                if r["status"] == "valid"
+            ]
+            if valid_var_rows:
+                assert (
+                    api_client.post(
+                        "/api/v1/materials/import/confirm",
+                        headers=owner_a_headers,
+                        json={"rows": valid_var_rows, "skip_duplicates": False},
+                    ).json()["inserted_count"]
+                    == len(valid_var_rows)
+                )
+
+            # Transactional rollback + concurrent independent-connection imports hitting PostgreSQL advisory locks
+            probe_suffix = uuid4().hex[:8]
+            conc_probe_name = f"WQ-E2E-CONC-MAT-{probe_suffix}"
+            conc_payload = {
+                "rows": [
+                    {**unc_confirm_row, "row_number": 2, "name": conc_probe_name, "selling_price": "55.00"},
+                    {
+                        **unc_confirm_row,
+                        "row_number": 3,
+                        "name": "  wirequote e2e uncoded variant ",
+                        "brand": " polycab ",
+                        "model_number": "m-100",
+                        "specifications": "2.5 SQMM RED",
+                    },
+                ],
+                "skip_duplicates": False,
+            }
+
+            def _post_confirm_independent(payload: dict) -> int:
+                independent_app = create_app(settings=settings)
+                with TestClient(independent_app) as c:
+                    return c.post("/api/v1/materials/import/confirm", headers=owner_a_headers, json=payload).status_code
+
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                f1 = pool.submit(_post_confirm_independent, conc_payload)
+                f2 = pool.submit(_post_confirm_independent, conc_payload)
+                assert (f1.result(), f2.result()) == (409, 409)
+
+            # Confirm row 1 rolled back completely across both concurrent transactions
+            assert api_client.get(f"/api/v1/materials?status=all&search={conc_probe_name}", headers=owner_a_headers).json()["items"] == []
+
+            # Concurrent direct PostgREST RPC connections: skip_duplicates=True preserves rates; skip_duplicates=False rolls back cleanly (409)
+            rpc_probe_name = f"WQ-E2E-RPC-RB-{probe_suffix}"
+            def _post_rpc(skip: bool) -> int:
+                with httpx2.Client(timeout=30.0) as c:
+                    rows = (
+                        [{**unc_confirm_row, "name": "WIREQUOTE E2E UNCODED VARIANT", "selling_price": "999.00"}]
+                        if skip
+                        else [
+                            {**unc_confirm_row, "name": rpc_probe_name, "selling_price": "45.00"},
+                            {**unc_confirm_row, "name": "  wirequote e2e uncoded variant "},
+                        ]
+                    )
+                    resp = c.post(
+                        f"{base_url}/rest/v1/rpc/import_materials_batch",
+                        headers=_rest_headers(settings, token_a),
+                        json={
+                            "p_company_id": company_a_id,
+                            "p_rows": rows,
+                            "p_skip_duplicates": skip,
+                        },
+                    )
+                    if skip:
+                        assert resp.status_code == 200
+                        assert resp.json() == {"inserted_count": 0, "skipped_duplicate_count": 1}
+                    return resp.status_code
+
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                rf1 = pool.submit(_post_rpc, True)
+                rf2 = pool.submit(_post_rpc, True)
+                assert (rf1.result(), rf2.result()) == (200, 200)
+
+                rb1 = pool.submit(_post_rpc, False)
+                rb2 = pool.submit(_post_rpc, False)
+                assert (rb1.result(), rb2.result()) == (409, 409)
+
+            assert api_client.get(f"/api/v1/materials?status=all&search={rpc_probe_name}", headers=owner_a_headers).json()["items"] == []
+
+            # Verify old 2-arg overload is gone (no PGRST203 300 ambiguity when defaulting p_skip_duplicates) & auth enforced
+            two_key_rpc = http.post(
+                f"{base_url}/rest/v1/rpc/import_materials_batch",
+                headers=_rest_headers(settings, token_a),
+                json={"p_company_id": company_a_id, "p_rows": [unc_confirm_row]},
+            )
+            assert two_key_rpc.status_code == 409
+            assert (
+                http.post(
+                    f"{base_url}/rest/v1/rpc/import_materials_batch",
+                    headers=_rest_headers(settings, None),
+                    json={"p_company_id": company_a_id, "p_rows": [unc_confirm_row], "p_skip_duplicates": True},
+                ).status_code
+                in (401, 403)
+            )
+            assert (
+                http.post(
+                    f"{base_url}/rest/v1/rpc/import_materials_batch",
+                    headers=_rest_headers(settings, token_b),
+                    json={"p_company_id": company_a_id, "p_rows": [unc_confirm_row], "p_skip_duplicates": True},
+                ).status_code
+                == 403
+            )
+
+            # Cross-tenant Company B CAN import identical uncoded material inside Company B
+            prev_b = api_client.post(
+                "/api/v1/materials/import/preview",
+                headers=owner_b_headers,
+                files={"file": ("uncoded_b.xlsx", unc_buf.getvalue(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+            )
+            assert prev_b.status_code == 200
+            if prev_b.json()["rows"][0]["status"] == "valid":
+                b_raw = prev_b.json()["rows"][0]
+                b_row = {k: b_raw[k] for k in unc_confirm_row if k in b_raw}
+                assert api_client.post("/api/v1/materials/import/confirm", headers=owner_b_headers, json={"rows": [b_row], "skip_duplicates": False}).json()["inserted_count"] == 1
+
             # 4. Estimator: CANNOT read/write purchase_price or archive even via direct PostgREST/joins/export
             assert (
                 http.post(
@@ -373,6 +538,14 @@ def test_live_supabase_materials_cost_confidentiality_fks_and_rbac() -> None:
             ).status_code in (401, 403)
             assert Decimal(str(api_client.get(f"/api/v1/materials/{material_a_id}", headers=owner_a_headers).json()["purchase_price"])) == Decimal("185.40")
             assert http.patch(f"{base_url}/rest/v1/materials", params={"id": f"eq.{material_a_id}"}, headers=_rest_headers(settings, token_b), json={"is_active": False}).status_code in (400, 403)
+            assert (
+                http.post(
+                    f"{base_url}/rest/v1/rpc/import_materials_batch",
+                    headers=_rest_headers(settings, token_b),
+                    json={"p_company_id": company_a_id, "p_rows": [unc_confirm_row], "p_skip_duplicates": True},
+                ).status_code
+                == 403
+            )
 
             # 5. Viewer: strictly read-only, no export, no costs (direct or embedded join)
             assert (

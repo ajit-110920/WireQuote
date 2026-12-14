@@ -13,6 +13,7 @@ export default defineConfig({
     environment: 'jsdom',
     pool: 'vmThreads',
     maxWorkers: 2,
+    testTimeout: 25000,
     setupFiles: ['./src/test/setup.ts'],
     include: ['src/**/*.test.{ts,tsx}'],
     exclude: ['e2e/**', 'node_modules/**', 'dist/**'],

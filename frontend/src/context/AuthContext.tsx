@@ -99,10 +99,8 @@ export function AuthProvider({ children, supabaseClient }: AuthProviderProps) {
         if (!active) {
           return
         }
-        if (error) {
-          setSession(null)
-        } else {
-          setSession(data.session)
+        if (!error) {
+          setSession((current) => current ?? data.session)
         }
         setLoading(false)
       })

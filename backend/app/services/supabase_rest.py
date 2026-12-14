@@ -856,14 +856,329 @@ class SupabaseRestClient:
         company_id: UUID,
         rows: list[dict[str, Any]],
         access_token: str,
+        *,
+        skip_duplicates: bool = False,
     ) -> dict[str, Any]:
         result = await self._request(
             "POST",
             "/rpc/import_materials_batch",
             access_token,
-            json_body={"p_company_id": str(company_id), "p_rows": rows},
+            json_body={
+                "p_company_id": str(company_id),
+                "p_rows": rows,
+                "p_skip_duplicates": skip_duplicates,
+            },
         )
-        return result if isinstance(result, dict) else {"inserted_count": len(rows)}
+        return (
+            result
+            if isinstance(result, dict)
+            else {"inserted_count": len(rows), "skipped_duplicate_count": 0}
+        )
+
+    @staticmethod
+    def _service_select_clause(include_cost_price: bool) -> str:
+        base = (
+            "id,company_id,category_id,unit_id,name,service_code,description,"
+            "selling_price,gst_rate,sac_code,is_active,created_by,created_at,updated_at,"
+            "service_categories(id,name),material_units(id,name,symbol)"
+        )
+        if include_cost_price:
+            return f"{base},service_costs(cost_price)"
+        return base
+
+    async def list_service_categories(
+        self,
+        company_id: UUID,
+        access_token: str,
+        *,
+        status_filter: str = "active",
+    ) -> list[dict[str, Any]]:
+        params: dict[str, str] = {
+            "company_id": f"eq.{company_id}",
+            "select": "id,company_id,name,description,is_active,created_by,created_at,updated_at",
+            "order": "name.asc,id.asc",
+        }
+        if status_filter == "active":
+            params["is_active"] = "eq.true"
+        elif status_filter == "archived":
+            params["is_active"] = "eq.false"
+        rows = await self._request("GET", "/service_categories", access_token, params=params)
+        return rows if isinstance(rows, list) else []
+
+    async def create_service_category(
+        self,
+        payload: dict[str, Any],
+        access_token: str,
+    ) -> dict[str, Any]:
+        rows = await self._request(
+            "POST",
+            "/service_categories",
+            access_token,
+            json_body=payload,
+            extra_headers={"Prefer": "return=representation"},
+        )
+        if isinstance(rows, list) and rows:
+            return rows[0]
+        if isinstance(rows, dict):
+            return rows
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Unexpected response while creating service category.",
+        )
+
+    async def update_service_category(
+        self,
+        company_id: UUID,
+        category_id: UUID,
+        updates: dict[str, Any],
+        access_token: str,
+    ) -> dict[str, Any] | None:
+        rows = await self._request(
+            "PATCH",
+            "/service_categories",
+            access_token,
+            params={"id": f"eq.{category_id}", "company_id": f"eq.{company_id}"},
+            json_body=updates,
+            extra_headers={"Prefer": "return=representation"},
+        )
+        if isinstance(rows, list) and rows:
+            return rows[0]
+        return None
+
+    async def bootstrap_service_defaults(
+        self,
+        company_id: UUID,
+        access_token: str,
+    ) -> dict[str, Any]:
+        result = await self._request(
+            "POST",
+            "/rpc/seed_default_service_catalog_metadata",
+            access_token,
+            json_body={"p_company_id": str(company_id)},
+        )
+        return result if isinstance(result, dict) else {"categories_added": 0, "units_added": 0}
+
+    async def list_services(
+        self,
+        company_id: UUID,
+        access_token: str,
+        *,
+        page: int = 1,
+        page_size: int = 20,
+        search: str | None = None,
+        category_id: UUID | None = None,
+        status_filter: str = "active",
+        sort_by: str = "name",
+        sort_dir: str = "asc",
+        include_cost_price: bool = False,
+    ) -> tuple[list[dict[str, Any]], int]:
+        params: dict[str, str] = {
+            "company_id": f"eq.{company_id}",
+            "select": self._service_select_clause(include_cost_price),
+            "limit": str(page_size),
+            "offset": str((page - 1) * page_size),
+            "order": f"{sort_by}.{sort_dir},id.asc",
+        }
+        if status_filter == "active":
+            params["is_active"] = "eq.true"
+        elif status_filter == "archived":
+            params["is_active"] = "eq.false"
+
+        if category_id is not None:
+            params["category_id"] = f"eq.{category_id}"
+
+        if search:
+            safe_term = sanitize_postgrest_search(search)
+            if safe_term:
+                params["or"] = (
+                    f"(name.ilike.*{safe_term}*,"
+                    f"service_code.ilike.*{safe_term}*,"
+                    f"description.ilike.*{safe_term}*,"
+                    f"sac_code.ilike.*{safe_term}*)"
+                )
+
+        rows, headers = await self._request_with_headers(
+            "GET",
+            "/services",
+            access_token,
+            params=params,
+            extra_headers={"Prefer": "count=exact"},
+        )
+        items = rows if isinstance(rows, list) else []
+        total = _parse_total_from_content_range(headers.get("content-range"), len(items))
+        return items, total
+
+    async def list_all_services_for_company(
+        self,
+        company_id: UUID,
+        access_token: str,
+        *,
+        include_cost_price: bool = False,
+        status_filter: str = "all",
+    ) -> list[dict[str, Any]]:
+        params: dict[str, str] = {
+            "company_id": f"eq.{company_id}",
+            "select": self._service_select_clause(include_cost_price),
+            "order": "name.asc,id.asc",
+            "limit": "5000",
+        }
+        if status_filter == "active":
+            params["is_active"] = "eq.true"
+        elif status_filter == "archived":
+            params["is_active"] = "eq.false"
+        rows = await self._request("GET", "/services", access_token, params=params)
+        return rows if isinstance(rows, list) else []
+
+    async def get_service(
+        self,
+        company_id: UUID,
+        service_id: UUID,
+        access_token: str,
+        *,
+        include_cost_price: bool = False,
+    ) -> dict[str, Any] | None:
+        rows = await self._request(
+            "GET",
+            "/services",
+            access_token,
+            params={
+                "id": f"eq.{service_id}",
+                "company_id": f"eq.{company_id}",
+                "select": self._service_select_clause(include_cost_price),
+                "limit": "1",
+            },
+        )
+        if isinstance(rows, list) and rows:
+            return rows[0]
+        return None
+
+    async def upsert_service_cost(
+        self,
+        company_id: UUID,
+        service_id: UUID,
+        user_id: UUID,
+        cost_price: str | None,
+        access_token: str,
+    ) -> None:
+        await self._request(
+            "POST",
+            "/service_costs",
+            access_token,
+            params={"on_conflict": "service_id"},
+            json_body={
+                "service_id": str(service_id),
+                "company_id": str(company_id),
+                "cost_price": cost_price,
+                "updated_by": str(user_id),
+            },
+            extra_headers={"Prefer": "resolution=merge-duplicates,return=minimal"},
+        )
+
+    async def create_service(
+        self,
+        payload: dict[str, Any],
+        access_token: str,
+        *,
+        cost_price: str | None = None,
+        include_cost_price: bool = False,
+    ) -> dict[str, Any]:
+        rows = await self._request(
+            "POST",
+            "/services",
+            access_token,
+            json_body=payload,
+            extra_headers={"Prefer": "return=representation"},
+        )
+        created = rows[0] if isinstance(rows, list) and rows else rows
+        if not isinstance(created, dict):
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="Unexpected response while creating service.",
+            )
+        service_id = UUID(str(created["id"]))
+        company_id = UUID(str(created["company_id"]))
+        created_by = UUID(str(created["created_by"]))
+
+        if include_cost_price and cost_price is not None:
+            await self.upsert_service_cost(
+                company_id=company_id,
+                service_id=service_id,
+                user_id=created_by,
+                cost_price=cost_price,
+                access_token=access_token,
+            )
+
+        enriched = await self.get_service(
+            company_id=company_id,
+            service_id=service_id,
+            access_token=access_token,
+            include_cost_price=include_cost_price,
+        )
+        return enriched or created
+
+    async def update_service(
+        self,
+        company_id: UUID,
+        service_id: UUID,
+        user_id: UUID,
+        updates: dict[str, Any],
+        access_token: str,
+        *,
+        update_cost_price: bool = False,
+        cost_price: str | None = None,
+        include_cost_price: bool = False,
+    ) -> dict[str, Any] | None:
+        if updates:
+            rows = await self._request(
+                "PATCH",
+                "/services",
+                access_token,
+                params={"id": f"eq.{service_id}", "company_id": f"eq.{company_id}"},
+                json_body=updates,
+                extra_headers={"Prefer": "return=representation"},
+            )
+            if not (isinstance(rows, list) and rows):
+                return None
+
+        if update_cost_price and include_cost_price:
+            await self.upsert_service_cost(
+                company_id=company_id,
+                service_id=service_id,
+                user_id=user_id,
+                cost_price=cost_price,
+                access_token=access_token,
+            )
+
+        return await self.get_service(
+            company_id=company_id,
+            service_id=service_id,
+            access_token=access_token,
+            include_cost_price=include_cost_price,
+        )
+
+    async def import_services_batch(
+        self,
+        company_id: UUID,
+        rows: list[dict[str, Any]],
+        access_token: str,
+        *,
+        skip_duplicates: bool = False,
+    ) -> dict[str, Any]:
+        result = await self._request(
+            "POST",
+            "/rpc/import_services_batch",
+            access_token,
+            json_body={
+                "p_company_id": str(company_id),
+                "p_rows": rows,
+                "p_skip_duplicates": skip_duplicates,
+            },
+        )
+        return (
+            result
+            if isinstance(result, dict)
+            else {"inserted_count": len(rows), "skipped_duplicate_count": 0}
+        )
 
 
 def get_supabase_rest_client(

@@ -96,6 +96,35 @@ export interface MockMaterial {
   updated_at: string
 }
 
+export interface MockServiceCategory {
+  id: string
+  company_id: string
+  name: string
+  description: string | null
+  is_active: boolean
+  created_by: string
+  created_at: string
+  updated_at: string
+}
+
+export interface MockService {
+  id: string
+  company_id: string
+  category_id: string | null
+  unit_id: string | null
+  name: string
+  service_code: string | null
+  description: string | null
+  cost_price: string | null
+  selling_price: string
+  gst_rate: string
+  sac_code: string | null
+  is_active: boolean
+  created_by: string
+  created_at: string
+  updated_at: string
+}
+
 export interface MockBackendState {
   userId: string
   email: string
@@ -107,6 +136,8 @@ export interface MockBackendState {
   materialCategories: MockMaterialCategory[]
   materialUnits: MockMaterialUnit[]
   materials: MockMaterial[]
+  serviceCategories: MockServiceCategory[]
+  services: MockService[]
   storageObjects: Map<string, Buffer>
   deletedStoragePaths: string[]
   lastCompanyHeaders: string[]
@@ -142,6 +173,8 @@ export async function installMockBackend(
   let categorySeq = 0
   let unitSeq = 0
   let materialSeq = 0
+  let serviceCategorySeq = 0
+  let serviceSeq = 0
 
   const state: MockBackendState = {
     userId,
@@ -154,6 +187,8 @@ export async function installMockBackend(
     materialCategories: [],
     materialUnits: [],
     materials: [],
+    serviceCategories: [],
+    services: [],
     storageObjects: new Map(),
     deletedStoragePaths: [],
     lastCompanyHeaders: [],
@@ -1185,6 +1220,459 @@ export async function installMockBackend(
           updated_at: new Date().toISOString(),
         }
         await fulfillJson(route, 200, serializeMaterial(state.materials[idx]))
+        return
+      }
+    }
+
+    if (
+      pathname === '/api/v1/services' ||
+      pathname.startsWith('/api/v1/services/')
+    ) {
+      const companyId = request.headers()['x-company-id']
+      if (!companyId) {
+        await fulfillJson(route, 400, { detail: 'X-Company-ID required' })
+        return
+      }
+      state.lastCompanyHeaders.push(companyId)
+      const membership = state.memberships.find(
+        (m) => m.company_id === companyId && m.is_active,
+      )
+      const company = state.companies.get(companyId)
+      if (!membership || !company) {
+        await fulfillJson(route, 403, {
+          detail: 'You do not have access to the requested company.',
+        })
+        return
+      }
+      const canManageCost = ['owner', 'admin'].includes(membership.role)
+      const canEdit = ['owner', 'admin', 'estimator'].includes(membership.role)
+      const serializeService = (s: MockService) => {
+        const cat = state.serviceCategories.find((c) => c.id === s.category_id)
+        const unit = state.materialUnits.find((u) => u.id === s.unit_id)
+        const base = {
+          id: s.id,
+          company_id: s.company_id,
+          category_id: s.category_id,
+          category_name: cat?.name ?? null,
+          unit_id: s.unit_id,
+          unit_name: unit?.name ?? null,
+          unit_symbol: unit?.symbol ?? null,
+          name: s.name,
+          service_code: s.service_code,
+          description: s.description,
+          selling_price: s.selling_price,
+          gst_rate: s.gst_rate,
+          sac_code: s.sac_code,
+          is_active: s.is_active,
+          created_by: s.created_by,
+          created_at: s.created_at,
+          updated_at: s.updated_at,
+        }
+        return canManageCost ? { ...base, cost_price: s.cost_price } : base
+      }
+
+      if (pathname === '/api/v1/services/bootstrap-defaults' && request.method() === 'POST') {
+        if (!canEdit) {
+          await fulfillJson(route, 403, { detail: 'Insufficient permissions.' })
+          return
+        }
+        const now = new Date().toISOString()
+        let catsAdded = 0
+        let unitsAdded = 0
+        for (const catName of ['Point Wiring & Cabling', 'Switchgear & DB Installation']) {
+          if (!state.serviceCategories.some((c) => c.company_id === companyId && c.name.toLowerCase() === catName.toLowerCase())) {
+            serviceCategorySeq += 1
+            state.serviceCategories.push({
+              id: `sc-${String(serviceCategorySeq).padStart(4, '0')}`,
+              company_id: companyId,
+              name: catName,
+              description: null,
+              is_active: true,
+              created_by: state.userId,
+              created_at: now,
+              updated_at: now,
+            })
+            catsAdded += 1
+          }
+        }
+        for (const [uname, sym] of [
+          ['Point', 'pt'],
+          ['Hour', 'hr'],
+          ['Day', 'day'],
+          ['Job', 'job'],
+        ]) {
+          if (!state.materialUnits.some((u) => u.company_id === companyId && u.symbol.toLowerCase() === sym)) {
+            unitSeq += 1
+            state.materialUnits.push({
+              id: `un-${String(unitSeq).padStart(4, '0')}`,
+              company_id: companyId,
+              name: uname,
+              symbol: sym,
+              is_active: true,
+              created_by: state.userId,
+              created_at: now,
+              updated_at: now,
+            })
+            unitsAdded += 1
+          }
+        }
+        await fulfillJson(route, 200, { categories_added: catsAdded, units_added: unitsAdded })
+        return
+      }
+
+      if (pathname === '/api/v1/services/categories' && request.method() === 'GET') {
+        const statusFilter = url.searchParams.get('status') ?? 'active'
+        const rows = state.serviceCategories.filter((c) => {
+          if (c.company_id !== companyId) return false
+          if (statusFilter === 'active') return c.is_active
+          if (statusFilter === 'archived') return !c.is_active
+          return true
+        })
+        await fulfillJson(route, 200, rows)
+        return
+      }
+
+      if (pathname === '/api/v1/services/categories' && request.method() === 'POST') {
+        if (!canEdit) {
+          await fulfillJson(route, 403, { detail: 'Insufficient permissions.' })
+          return
+        }
+        const body = request.postDataJSON() as { name: string; description?: string | null }
+        serviceCategorySeq += 1
+        const now = new Date().toISOString()
+        const created: MockServiceCategory = {
+          id: `sc-${String(serviceCategorySeq).padStart(4, '0')}`,
+          company_id: companyId,
+          name: body.name.trim(),
+          description: body.description ?? null,
+          is_active: true,
+          created_by: state.userId,
+          created_at: now,
+          updated_at: now,
+        }
+        state.serviceCategories.push(created)
+        await fulfillJson(route, 201, created)
+        return
+      }
+
+      if (pathname.startsWith('/api/v1/services/categories/')) {
+        const parts = pathname.split('/')
+        const catId = parts[5] ?? ''
+        const action = parts[6] ?? ''
+        const idx = state.serviceCategories.findIndex(
+          (c) => c.id === catId && c.company_id === companyId,
+        )
+        if (idx === -1) {
+          await fulfillJson(route, 404, { detail: 'Category not found.' })
+          return
+        }
+        if (request.method() === 'PATCH') {
+          if (!canEdit) {
+            await fulfillJson(route, 403, { detail: 'Insufficient permissions.' })
+            return
+          }
+          const body = request.postDataJSON() as Record<string, unknown>
+          state.serviceCategories[idx] = {
+            ...state.serviceCategories[idx],
+            ...body,
+            updated_at: new Date().toISOString(),
+          }
+          await fulfillJson(route, 200, state.serviceCategories[idx])
+          return
+        }
+        if ((action === 'archive' || action === 'restore') && request.method() === 'POST') {
+          if (!canManageCost) {
+            await fulfillJson(route, 403, { detail: 'Insufficient permissions.' })
+            return
+          }
+          state.serviceCategories[idx] = {
+            ...state.serviceCategories[idx],
+            is_active: action === 'restore',
+            updated_at: new Date().toISOString(),
+          }
+          await fulfillJson(route, 200, state.serviceCategories[idx])
+          return
+        }
+      }
+
+      if (pathname === '/api/v1/services/units' && request.method() === 'GET') {
+        const statusFilter = url.searchParams.get('status') ?? 'active'
+        const rows = state.materialUnits.filter((u) => {
+          if (u.company_id !== companyId) return false
+          if (statusFilter === 'active') return u.is_active
+          if (statusFilter === 'archived') return !u.is_active
+          return true
+        })
+        await fulfillJson(route, 200, rows)
+        return
+      }
+
+      if (pathname === '/api/v1/services/import/template' && request.method() === 'GET') {
+        if (!canManageCost) {
+          await fulfillJson(route, 403, { detail: 'Insufficient permissions.' })
+          return
+        }
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+          headers: { 'Content-Disposition': 'attachment; filename="wirequote-services-template.xlsx"' },
+          body: Buffer.from('PK\x03\x04mock-service-template'),
+        })
+        return
+      }
+
+      if (pathname === '/api/v1/services/import/preview' && request.method() === 'POST') {
+        if (!canManageCost) {
+          await fulfillJson(route, 403, { detail: 'Insufficient permissions.' })
+          return
+        }
+        const existingSrv = state.services.find((s) => s.company_id === companyId)
+        await fulfillJson(route, 200, {
+          file_name: 'services-bulk.xlsx',
+          total_rows: existingSrv ? 2 : 1,
+          valid_count: 1,
+          error_count: 0,
+          duplicate_count: existingSrv ? 1 : 0,
+          warnings: existingSrv ? ['Duplicate rows detected; existing rates preserved.'] : [],
+          rows: [
+            {
+              row_number: 2,
+              status: 'valid',
+              errors: [],
+              duplicate_reason: null,
+              existing_service_id: null,
+              category_id: null,
+              category_name: null,
+              unit_id: null,
+              unit_name: null,
+              name: 'Imported Earthing Pit Commissioning',
+              service_code: 'IMP-SRV-01',
+              description: 'Earth resistance check & certification',
+              cost_price: '1200.00',
+              selling_price: '1850.00',
+              gst_rate: '18.00',
+              sac_code: '995461',
+            },
+            ...(existingSrv
+              ? [
+                  {
+                    row_number: 3,
+                    status: 'duplicate_existing',
+                    errors: [],
+                    duplicate_reason: 'Matching service already exists.',
+                    existing_service_id: existingSrv.id,
+                    category_id: existingSrv.category_id,
+                    category_name: null,
+                    unit_id: existingSrv.unit_id,
+                    unit_name: null,
+                    name: existingSrv.name,
+                    service_code: existingSrv.service_code,
+                    description: null,
+                    cost_price: '999.00',
+                    selling_price: '999.00',
+                    gst_rate: '18.00',
+                    sac_code: null,
+                  },
+                ]
+              : []),
+          ],
+        })
+        return
+      }
+
+      if (pathname === '/api/v1/services/import/confirm' && request.method() === 'POST') {
+        if (!canManageCost) {
+          await fulfillJson(route, 403, { detail: 'Insufficient permissions.' })
+          return
+        }
+        const body = request.postDataJSON() as { rows?: Array<Record<string, unknown>> }
+        const incoming = body.rows ?? []
+        let inserted = 0
+        let skipped = 0
+        for (const r of incoming) {
+          const dup = state.services.some(
+            (s) =>
+              s.company_id === companyId &&
+              ((s.service_code && r.service_code && s.service_code === r.service_code) ||
+                s.name.toLowerCase() === String(r.name ?? '').toLowerCase()),
+          )
+          if (dup) {
+            skipped += 1
+            continue
+          }
+          serviceSeq += 1
+          const now = new Date().toISOString()
+          state.services.push({
+            id: `eeeeeeee-0000-0000-0000-${String(serviceSeq).padStart(12, '0')}`,
+            company_id: companyId,
+            category_id: (r.category_id as string | null) ?? null,
+            unit_id: (r.unit_id as string | null) ?? null,
+            name: String(r.name),
+            service_code: (r.service_code as string | null) ?? null,
+            description: (r.description as string | null) ?? null,
+            cost_price: (r.cost_price as string | null) ?? null,
+            selling_price: String(r.selling_price ?? '0.00'),
+            gst_rate: String(r.gst_rate ?? '18.00'),
+            sac_code: (r.sac_code as string | null) ?? null,
+            is_active: true,
+            created_by: state.userId,
+            created_at: now,
+            updated_at: now,
+          })
+          inserted += 1
+        }
+        await fulfillJson(route, 200, {
+          inserted_count: inserted,
+          skipped_duplicate_count: skipped,
+        })
+        return
+      }
+
+      if (pathname === '/api/v1/services/export' && request.method() === 'GET') {
+        if (!canEdit) {
+          await fulfillJson(route, 403, { detail: 'Insufficient permissions.' })
+          return
+        }
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+          headers: { 'Content-Disposition': 'attachment; filename="wirequote-services-export.xlsx"' },
+          body: Buffer.from('PK\x03\x04mock-service-export'),
+        })
+        return
+      }
+
+      if (pathname === '/api/v1/services' && request.method() === 'GET') {
+        const page = Math.max(1, Number(url.searchParams.get('page') ?? '1'))
+        const pageSize = Math.max(
+          1,
+          Math.min(100, Number(url.searchParams.get('page_size') ?? '20')),
+        )
+        const search = (url.searchParams.get('search') ?? '').trim().toLowerCase()
+        const statusFilter = url.searchParams.get('status') ?? 'active'
+        const categoryId = url.searchParams.get('category_id') ?? ''
+        const sortBy = url.searchParams.get('sort_by') ?? 'name'
+        const sortDir = url.searchParams.get('sort_dir') ?? 'asc'
+
+        const filtered = state.services.filter((s) => {
+          if (s.company_id !== companyId) return false
+          if (statusFilter === 'active' && !s.is_active) return false
+          if (statusFilter === 'archived' && s.is_active) return false
+          if (categoryId && s.category_id !== categoryId) return false
+          if (search) {
+            const matches = [s.name, s.service_code, s.description, s.sac_code].some(
+              (f) => f && f.toLowerCase().includes(search),
+            )
+            if (!matches) return false
+          }
+          return true
+        })
+
+        filtered.sort((a, b) => {
+          let cmp = 0
+          if (sortBy === 'selling_price') {
+            cmp = Number(a.selling_price) - Number(b.selling_price)
+          } else {
+            const av = String((a as unknown as Record<string, unknown>)[sortBy] ?? '').toLowerCase()
+            const bv = String((b as unknown as Record<string, unknown>)[sortBy] ?? '').toLowerCase()
+            cmp = av.localeCompare(bv)
+          }
+          return sortDir === 'asc' ? cmp : -cmp
+        })
+
+        const total = filtered.length
+        const totalPages = total === 0 ? 0 : Math.ceil(total / pageSize)
+        const start = (page - 1) * pageSize
+        await fulfillJson(route, 200, {
+          items: filtered.slice(start, start + pageSize).map(serializeService),
+          total,
+          page,
+          page_size: pageSize,
+          total_pages: totalPages,
+        })
+        return
+      }
+
+      if (pathname === '/api/v1/services' && request.method() === 'POST') {
+        if (!canEdit) {
+          await fulfillJson(route, 403, { detail: 'Insufficient permissions.' })
+          return
+        }
+        const body = request.postDataJSON() as Record<string, unknown>
+        if (!canManageCost && 'cost_price' in body) {
+          await fulfillJson(route, 403, {
+            detail: 'Only company owners and admins can view or modify service internal costs.',
+          })
+          return
+        }
+        serviceSeq += 1
+        const now = new Date().toISOString()
+        const created: MockService = {
+          id: `eeeeeeee-0000-0000-0000-${String(serviceSeq).padStart(12, '0')}`,
+          company_id: companyId,
+          category_id: (body.category_id as string | null) ?? null,
+          unit_id: (body.unit_id as string | null) ?? null,
+          name: String(body.name ?? '').trim(),
+          service_code: (body.service_code as string | null) ?? null,
+          description: (body.description as string | null) ?? null,
+          cost_price: canManageCost ? ((body.cost_price as string | null) ?? null) : null,
+          selling_price: String(body.selling_price ?? '0.00'),
+          gst_rate: String(body.gst_rate ?? '18.00'),
+          sac_code: (body.sac_code as string | null) ?? null,
+          is_active: true,
+          created_by: state.userId,
+          created_at: now,
+          updated_at: now,
+        }
+        state.services.push(created)
+        await fulfillJson(route, 201, serializeService(created))
+        return
+      }
+
+      const parts = pathname.split('/')
+      const serviceId = parts[4] ?? ''
+      const action = parts[5] ?? ''
+      const idx = state.services.findIndex(
+        (s) => s.id === serviceId && s.company_id === companyId,
+      )
+      if (idx === -1) {
+        await fulfillJson(route, 404, { detail: 'Service not found.' })
+        return
+      }
+      if (!action && request.method() === 'GET') {
+        await fulfillJson(route, 200, serializeService(state.services[idx]))
+        return
+      }
+      if (!action && request.method() === 'PATCH') {
+        if (!canEdit) {
+          await fulfillJson(route, 403, { detail: 'Insufficient permissions.' })
+          return
+        }
+        const updates = request.postDataJSON() as Record<string, unknown>
+        if (!canManageCost && 'cost_price' in updates) {
+          await fulfillJson(route, 403, { detail: 'Insufficient permissions.' })
+          return
+        }
+        state.services[idx] = {
+          ...state.services[idx],
+          ...updates,
+          company_id: companyId,
+          updated_at: new Date().toISOString(),
+        }
+        await fulfillJson(route, 200, serializeService(state.services[idx]))
+        return
+      }
+      if ((action === 'archive' || action === 'restore') && request.method() === 'POST') {
+        if (!canManageCost) {
+          await fulfillJson(route, 403, { detail: 'Insufficient permissions.' })
+          return
+        }
+        state.services[idx] = {
+          ...state.services[idx],
+          is_active: action === 'restore',
+          updated_at: new Date().toISOString(),
+        }
+        await fulfillJson(route, 200, serializeService(state.services[idx]))
         return
       }
     }

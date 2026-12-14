@@ -21,6 +21,11 @@ const NAV_ITEMS: NavItem[] = [
     label: 'Products & Materials',
     shortLabel: 'P',
   },
+  {
+    to: '/services',
+    label: 'Labour & Services',
+    shortLabel: 'L',
+  },
   { to: '/settings/company', label: 'Company Settings', shortLabel: 'S' },
 ]
 

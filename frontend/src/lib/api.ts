@@ -27,6 +27,18 @@ import type {
   MaterialUnitPayload,
   MaterialUnitResponse,
 } from '@/types/material'
+import type {
+  ServiceCategoryPayload,
+  ServiceCategoryResponse,
+  ServiceImportConfirmPayload,
+  ServiceImportConfirmResponse,
+  ServiceImportPreviewResponse,
+  ServiceListParams,
+  ServiceListResponse,
+  ServicePayload,
+  ServiceResponse,
+  ServiceStatusFilter,
+} from '@/types/service'
 
 const DEFAULT_API_BASE_URL = 'http://127.0.0.1:8000'
 
@@ -693,5 +705,301 @@ export async function exportMaterialsExcel(
     companyId,
     'wirequote-materials-export.xlsx',
     'Failed to export materials catalogue',
+  )
+}
+
+export async function bootstrapServiceDefaults(
+  accessToken: string,
+  companyId: string,
+): Promise<BootstrapDefaultsResponse> {
+  return requestJson<BootstrapDefaultsResponse>(
+    '/api/v1/services/bootstrap-defaults',
+    {
+      method: 'POST',
+      accessToken,
+      companyId,
+      fallbackError: 'Failed to initialize starter service categories and units',
+    },
+  )
+}
+
+export async function fetchServiceCategories(
+  accessToken: string,
+  companyId: string,
+  status: ServiceStatusFilter = 'active',
+  signal?: AbortSignal,
+): Promise<ServiceCategoryResponse[]> {
+  return requestJson<ServiceCategoryResponse[]>(
+    `/api/v1/services/categories?status=${encodeURIComponent(status)}`,
+    {
+      method: 'GET',
+      accessToken,
+      companyId,
+      signal,
+      fallbackError: 'Failed to load service categories',
+    },
+  )
+}
+
+export async function createServiceCategory(
+  accessToken: string,
+  companyId: string,
+  payload: ServiceCategoryPayload,
+): Promise<ServiceCategoryResponse> {
+  return requestJson<ServiceCategoryResponse>('/api/v1/services/categories', {
+    method: 'POST',
+    accessToken,
+    companyId,
+    body: payload,
+    fallbackError: 'Failed to create service category',
+  })
+}
+
+export async function updateServiceCategory(
+  accessToken: string,
+  companyId: string,
+  categoryId: string,
+  payload: Partial<ServiceCategoryPayload>,
+): Promise<ServiceCategoryResponse> {
+  return requestJson<ServiceCategoryResponse>(
+    `/api/v1/services/categories/${encodeURIComponent(categoryId)}`,
+    {
+      method: 'PATCH',
+      accessToken,
+      companyId,
+      body: payload,
+      fallbackError: 'Failed to update service category',
+    },
+  )
+}
+
+export async function archiveServiceCategory(
+  accessToken: string,
+  companyId: string,
+  categoryId: string,
+): Promise<ServiceCategoryResponse> {
+  return requestJson<ServiceCategoryResponse>(
+    `/api/v1/services/categories/${encodeURIComponent(categoryId)}/archive`,
+    {
+      method: 'POST',
+      accessToken,
+      companyId,
+      fallbackError: 'Failed to archive service category',
+    },
+  )
+}
+
+export async function restoreServiceCategory(
+  accessToken: string,
+  companyId: string,
+  categoryId: string,
+): Promise<ServiceCategoryResponse> {
+  return requestJson<ServiceCategoryResponse>(
+    `/api/v1/services/categories/${encodeURIComponent(categoryId)}/restore`,
+    {
+      method: 'POST',
+      accessToken,
+      companyId,
+      fallbackError: 'Failed to restore service category',
+    },
+  )
+}
+
+export async function fetchServiceUnits(
+  accessToken: string,
+  companyId: string,
+  status: ServiceStatusFilter = 'active',
+  signal?: AbortSignal,
+): Promise<MaterialUnitResponse[]> {
+  return requestJson<MaterialUnitResponse[]>(
+    `/api/v1/services/units?status=${encodeURIComponent(status)}`,
+    {
+      method: 'GET',
+      accessToken,
+      companyId,
+      signal,
+      fallbackError: 'Failed to load measurement units',
+    },
+  )
+}
+
+export async function fetchServices(
+  accessToken: string,
+  companyId: string,
+  params: ServiceListParams = {},
+  signal?: AbortSignal,
+): Promise<ServiceListResponse> {
+  const searchParams = new URLSearchParams()
+  if (params.page) {
+    searchParams.set('page', String(params.page))
+  }
+  if (params.pageSize) {
+    searchParams.set('page_size', String(params.pageSize))
+  }
+  if (params.search && params.search.trim()) {
+    searchParams.set('search', params.search.trim())
+  }
+  if (params.categoryId) {
+    searchParams.set('category_id', params.categoryId)
+  }
+  if (params.status) {
+    searchParams.set('status', params.status)
+  }
+  if (params.sortBy) {
+    searchParams.set('sort_by', params.sortBy)
+  }
+  if (params.sortDir) {
+    searchParams.set('sort_dir', params.sortDir)
+  }
+
+  const query = searchParams.toString()
+  const path = query ? `/api/v1/services?${query}` : '/api/v1/services'
+
+  return requestJson<ServiceListResponse>(path, {
+    method: 'GET',
+    accessToken,
+    companyId,
+    signal,
+    fallbackError: 'Failed to load services catalogue',
+  })
+}
+
+export async function createService(
+  accessToken: string,
+  companyId: string,
+  payload: ServicePayload,
+): Promise<ServiceResponse> {
+  return requestJson<ServiceResponse>('/api/v1/services', {
+    method: 'POST',
+    accessToken,
+    companyId,
+    body: payload,
+    fallbackError: 'Failed to create service',
+  })
+}
+
+export async function updateService(
+  accessToken: string,
+  companyId: string,
+  serviceId: string,
+  payload: Partial<ServicePayload>,
+): Promise<ServiceResponse> {
+  return requestJson<ServiceResponse>(
+    `/api/v1/services/${encodeURIComponent(serviceId)}`,
+    {
+      method: 'PATCH',
+      accessToken,
+      companyId,
+      body: payload,
+      fallbackError: 'Failed to update service',
+    },
+  )
+}
+
+export async function archiveService(
+  accessToken: string,
+  companyId: string,
+  serviceId: string,
+): Promise<ServiceResponse> {
+  return requestJson<ServiceResponse>(
+    `/api/v1/services/${encodeURIComponent(serviceId)}/archive`,
+    {
+      method: 'POST',
+      accessToken,
+      companyId,
+      fallbackError: 'Failed to archive service',
+    },
+  )
+}
+
+export async function restoreService(
+  accessToken: string,
+  companyId: string,
+  serviceId: string,
+): Promise<ServiceResponse> {
+  return requestJson<ServiceResponse>(
+    `/api/v1/services/${encodeURIComponent(serviceId)}/restore`,
+    {
+      method: 'POST',
+      accessToken,
+      companyId,
+      fallbackError: 'Failed to restore service',
+    },
+  )
+}
+
+export async function downloadServiceTemplate(
+  accessToken: string,
+  companyId: string,
+): Promise<void> {
+  return downloadAuthenticatedBlob(
+    '/api/v1/services/import/template',
+    accessToken,
+    companyId,
+    'wirequote-services-template.xlsx',
+    'Failed to download service import template',
+  )
+}
+
+export async function previewServicesImport(
+  accessToken: string,
+  companyId: string,
+  file: File,
+): Promise<ServiceImportPreviewResponse> {
+  const formData = new FormData()
+  formData.append('file', file)
+
+  const response = await fetch(
+    `${getApiBaseUrl()}/api/v1/services/import/preview`,
+    {
+      method: 'POST',
+      headers: {
+        Accept: 'application/json',
+        Authorization: `Bearer ${accessToken}`,
+        'X-Company-ID': companyId,
+      },
+      body: formData,
+    },
+  )
+
+  if (!response.ok) {
+    const message = await extractErrorMessage(
+      response,
+      'Failed to preview service Excel import',
+    )
+    throw new ApiError(response.status, message)
+  }
+
+  return (await response.json()) as ServiceImportPreviewResponse
+}
+
+export async function confirmServicesImport(
+  accessToken: string,
+  companyId: string,
+  payload: ServiceImportConfirmPayload,
+): Promise<ServiceImportConfirmResponse> {
+  return requestJson<ServiceImportConfirmResponse>(
+    '/api/v1/services/import/confirm',
+    {
+      method: 'POST',
+      accessToken,
+      companyId,
+      body: payload,
+      fallbackError: 'Failed to confirm service Excel import',
+    },
+  )
+}
+
+export async function exportServicesExcel(
+  accessToken: string,
+  companyId: string,
+  status: ServiceStatusFilter = 'active',
+): Promise<void> {
+  return downloadAuthenticatedBlob(
+    `/api/v1/services/export?status=${encodeURIComponent(status)}`,
+    accessToken,
+    companyId,
+    'wirequote-services-export.xlsx',
+    'Failed to export services catalogue',
   )
 }

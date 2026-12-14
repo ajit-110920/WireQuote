@@ -31,6 +31,14 @@ const WORKSPACE_MODULES = [
     description:
       'Company-specific electrical work items, cable/switchgear catalogs, and historical rates.',
   },
+  {
+    to: '/services',
+    title: 'Labour & Services',
+    status: 'Active' as const,
+    cta: 'Open Services Catalogue',
+    description:
+      'Company-specific electrical installation tasks, labour rates, SAC codes, and internal cost tracking.',
+  },
 ]
 
 export function DashboardPage() {
@@ -167,7 +175,7 @@ export function DashboardPage() {
             </p>
           </div>
 
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4">
             {WORKSPACE_MODULES.map((mod) => (
               <Card key={mod.to} className="p-5 flex flex-col justify-between gap-4">
                 <div className="space-y-2">

@@ -337,6 +337,31 @@ class FakeMaterialSupabaseClient:
                         status_code=status.HTTP_409_CONFLICT,
                         detail="A conflicting record already exists.",
                     )
+        else:
+            from app.services.material_excel import normalize_identity_key
+
+            ident = normalize_identity_key(
+                str(payload.get("name") or ""),
+                payload.get("brand"),
+                payload.get("model_number"),
+                payload.get("specifications"),
+            )
+            for existing in self.materials.values():
+                if existing["company_id"] != payload["company_id"]:
+                    continue
+                if (existing.get("material_code") or "").strip():
+                    continue
+                existing_ident = normalize_identity_key(
+                    str(existing.get("name") or ""),
+                    existing.get("brand"),
+                    existing.get("model_number"),
+                    existing.get("specifications"),
+                )
+                if existing_ident == ident:
+                    raise HTTPException(
+                        status_code=status.HTTP_409_CONFLICT,
+                        detail="A conflicting uncoded material already exists.",
+                    )
         mat_id = uuid4()
         now = datetime.now(timezone.utc).isoformat()
         row = {
@@ -389,24 +414,44 @@ class FakeMaterialSupabaseClient:
         return self._enrich(row, include_purchase_price=include_purchase_price)
 
     async def import_materials_batch(
-        self, company_id: UUID, rows: list[dict[str, Any]], access_token: str
+        self,
+        company_id: UUID,
+        rows: list[dict[str, Any]],
+        access_token: str,
+        *,
+        skip_duplicates: bool = False,
     ) -> dict[str, Any]:
         caller = self._sub(access_token)
+        prev_materials = {k: dict(v) for k, v in self.materials.items()}
+        prev_costs = {k: dict(v) for k, v in self.costs.items()}
         inserted = 0
-        for row in rows:
-            p_price = row.pop("purchase_price", None)
-            await self.create_material(
-                payload={
-                    "company_id": str(company_id),
-                    "created_by": caller,
-                    **row,
-                },
-                access_token=access_token,
-                purchase_price=p_price,
-                include_purchase_price=True,
-            )
-            inserted += 1
-        return {"inserted_count": inserted}
+        skipped = 0
+        try:
+            for row in rows:
+                row_copy = dict(row)
+                p_price = row_copy.pop("purchase_price", None)
+                try:
+                    await self.create_material(
+                        payload={
+                            "company_id": str(company_id),
+                            "created_by": caller,
+                            **row_copy,
+                        },
+                        access_token=access_token,
+                        purchase_price=p_price,
+                        include_purchase_price=True,
+                    )
+                    inserted += 1
+                except HTTPException as exc:
+                    if exc.status_code == status.HTTP_409_CONFLICT and skip_duplicates:
+                        skipped += 1
+                        continue
+                    raise
+        except Exception:
+            self.materials = prev_materials
+            self.costs = prev_costs
+            raise
+        return {"inserted_count": inserted, "skipped_duplicate_count": skipped}
 
 
 def _make_settings() -> Settings:
@@ -874,3 +919,155 @@ def test_concurrent_http_requests_preserve_per_user_auth_isolation() -> None:
             await SupabaseRestClient.aclose_all()
 
     asyncio.run(_run())
+
+
+def test_uncoded_materials_normalized_duplicates_legitimate_variants_rollback_and_cross_tenant() -> None:
+    import asyncio
+
+    fake = FakeMaterialSupabaseClient()
+    key = ec.generate_private_key(ec.SECP256R1())
+    settings = _make_settings()
+    verifier = SupabaseJWTVerifier(settings=settings, jwk_client=FakeJWKClient(key.public_key()))  # type: ignore[arg-type]
+
+    # Build two independent FastAPI instances sharing the same DB simulation
+    # to prove cross-process duplicate safety without relying on in-process asyncio.Lock
+    app_worker_1 = create_app(settings=settings)
+    app_worker_1.dependency_overrides[get_jwt_verifier] = lambda: verifier
+    app_worker_1.dependency_overrides[get_supabase_rest_client] = lambda: fake
+
+    app_worker_2 = create_app(settings=settings)
+    app_worker_2.dependency_overrides[get_jwt_verifier] = lambda: verifier
+    app_worker_2.dependency_overrides[get_supabase_rest_client] = lambda: fake
+
+    owner_a, owner_b = uuid4(), uuid4()
+    comp_a, comp_b = uuid4(), uuid4()
+    fake.add_membership(comp_a, owner_a, "owner")
+    fake.add_membership(comp_b, owner_b, "owner")
+
+    h_a = {"Authorization": f"Bearer {_issue_token(key, owner_a, 'a@t.com')}", "X-Company-ID": str(comp_a)}
+    h_b = {"Authorization": f"Bearer {_issue_token(key, owner_b, 'b@t.com')}", "X-Company-ID": str(comp_b)}
+
+    client_1 = TestClient(app_worker_1)
+
+    # 1. Seed base uncoded material (material_code=None)
+    base = client_1.post(
+        "/api/v1/materials",
+        headers=h_a,
+        json={
+            "name": "FR Copper Wire",
+            "brand": "Polycab",
+            "model_number": "FR-100",
+            "specifications": "2.5 sqmm Red",
+            "purchase_price": "1400.00",
+            "selling_price": "1800.00",
+        },
+    )
+    assert base.status_code == 201
+
+    # 2. Normalized uncoded duplicate MUST return 409 (never 500)
+    dup_uncoded = client_1.post(
+        "/api/v1/materials",
+        headers=h_a,
+        json={
+            "name": "  fr copper wire ",
+            "brand": " polycab ",
+            "model_number": "fr-100",
+            "specifications": "2.5 SQMM RED",
+            "selling_price": "2200.00",
+        },
+    )
+    assert dup_uncoded.status_code == 409
+
+    # 3. Legitimate variants MUST be allowed (brand, model, specifications, or distinct material_code)
+    variants_xlsx = _make_xlsx([
+        ["name", "material_code", "brand", "model_number", "specifications", "selling_price"],
+        ["FR Copper Wire", "", "Finolex", "FR-100", "2.5 sqmm Red", "1820.00"],
+        ["FR Copper Wire", "", "Polycab", "FR-200", "2.5 sqmm Red", "1850.00"],
+        ["FR Copper Wire", "", "Polycab", "FR-100", "4.0 sqmm Red", "2900.00"],
+        ["FR Copper Wire", "PC-FR100-RED", "Polycab", "FR-100", "2.5 sqmm Red", "1800.00"],
+        ["FR Copper Wire", "PC-FR100-BLK", "Polycab", "FR-100", "2.5 sqmm Red", "1800.00"],
+        ["  fr copper wire ", "", " polycab ", "fr-100", "2.5 SQMM RED", "9999.00"],
+    ])
+    preview = client_1.post(
+        "/api/v1/materials/import/preview",
+        headers=h_a,
+        files={"file": ("variants.xlsx", variants_xlsx, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+    )
+    assert preview.status_code == 200
+    pdata = preview.json()
+    assert pdata["valid_count"] == 5
+    assert pdata["duplicate_count"] == 1
+    assert pdata["error_count"] == 0
+
+    confirm_rows = [
+        {
+            k: r[k]
+            for k in (
+                "row_number",
+                "category_id",
+                "unit_id",
+                "name",
+                "material_code",
+                "brand",
+                "model_number",
+                "specifications",
+                "description",
+                "purchase_price",
+                "selling_price",
+                "gst_rate",
+                "hsn_code",
+            )
+            if k in r
+        }
+        for r in pdata["rows"]
+    ]
+    # Batch with valid variants + 1 duplicate & skip_duplicates=False MUST roll back ALL rows (409)
+    rollback_resp = client_1.post(
+        "/api/v1/materials/import/confirm",
+        headers=h_a,
+        json={"rows": confirm_rows, "skip_duplicates": False},
+    )
+    assert rollback_resp.status_code == 409
+    assert client_1.get("/api/v1/materials", headers=h_a).json()["total"] == 1
+
+    # Confirming with skip_duplicates=True inserts all 5 legitimate variants & keeps base rate untouched
+    ok_resp = client_1.post(
+        "/api/v1/materials/import/confirm",
+        headers=h_a,
+        json={"rows": confirm_rows, "skip_duplicates": True},
+    )
+    assert ok_resp.status_code == 200
+    assert ok_resp.json() == {"inserted_count": 5, "skipped_duplicate_count": 1}
+    assert client_1.get(f"/api/v1/materials/{base.json()['id']}", headers=h_a).json()["selling_price"] == "1800.00"
+
+    # 4. Concurrent imports across TWO independent FastAPI app instances for uncoded material
+    async def _cross_worker_concurrent() -> tuple[int, int, int]:
+        t1 = httpx2.ASGITransport(app=app_worker_1)
+        t2 = httpx2.ASGITransport(app=app_worker_2)
+        payload = {
+            "rows": [
+                {
+                    "row_number": 2,
+                    "name": "Concurrent Uncoded Conduit",
+                    "brand": "Precision",
+                    "specifications": "25mm HMS",
+                    "selling_price": "140.00",
+                    "gst_rate": "18.00",
+                }
+            ],
+            "skip_duplicates": False,
+        }
+        async with httpx2.AsyncClient(transport=t1, base_url="http://w1") as c1, httpx2.AsyncClient(
+            transport=t2, base_url="http://w2"
+        ) as c2:
+            r1, r2 = await asyncio.gather(
+                c1.post("/api/v1/materials/import/confirm", headers=h_a, json=payload),
+                c2.post("/api/v1/materials/import/confirm", headers=h_a, json=payload),
+            )
+            # Cross-tenant Company B MUST succeed with identical uncoded material
+            rb = await c2.post("/api/v1/materials/import/confirm", headers=h_b, json=payload)
+            return r1.status_code, r2.status_code, rb.status_code
+
+    s1, s2, sb = asyncio.run(_cross_worker_concurrent())
+    assert sorted([s1, s2]) == [200, 409]
+    assert sb == 200

@@ -1,6 +1,5 @@
 """Multi-tenant Products & Materials catalogue API routes."""
 
-import asyncio
 import math
 from typing import Any
 from uuid import UUID
@@ -425,21 +424,6 @@ async def preview_materials_import(
     )
 
 
-_company_import_locks: dict[tuple[asyncio.AbstractEventLoop, UUID], asyncio.Lock] = {}
-
-
-def _get_company_import_lock(company_id: UUID) -> asyncio.Lock:
-    loop = asyncio.get_running_loop()
-    for key_loop, _cid in [k for k in _company_import_locks if k[0].is_closed()]:
-        _company_import_locks.pop((key_loop, _cid), None)
-    key = (loop, company_id)
-    lock = _company_import_locks.get(key)
-    if lock is None:
-        lock = asyncio.Lock()
-        _company_import_locks[key] = lock
-    return lock
-
-
 @router.post(
     "/import/confirm",
     response_model=MaterialImportConfirmResponse,
@@ -449,15 +433,6 @@ async def confirm_materials_import(
     payload: MaterialImportConfirmRequest,
     tenant: TenantContext = Depends(require_company_admin),
     supabase: SupabaseRestClient = Depends(get_supabase_rest_client),
-) -> MaterialImportConfirmResponse:
-    async with _get_company_import_lock(tenant.company_id):
-        return await _confirm_materials_import_locked(payload, tenant, supabase)
-
-
-async def _confirm_materials_import_locked(
-    payload: MaterialImportConfirmRequest,
-    tenant: TenantContext,
-    supabase: SupabaseRestClient,
 ) -> MaterialImportConfirmResponse:
     categories = await supabase.list_material_categories(
         company_id=tenant.company_id,
@@ -469,33 +444,13 @@ async def _confirm_materials_import_locked(
         access_token=tenant.user.access_token,
         status_filter="active",
     )
-    existing_materials = await supabase.list_all_materials_for_company(
-        company_id=tenant.company_id,
-        access_token=tenant.user.access_token,
-        include_purchase_price=False,
-        status_filter="all",
-    )
 
     valid_cat_ids = {str(c["id"]) for c in categories}
     valid_unit_ids = {str(u["id"]) for u in units}
-    existing_codes = {
-        str(m["material_code"]).strip().lower()
-        for m in existing_materials
-        if m.get("material_code")
-    }
-    existing_idents = {
-        normalize_identity_key(
-            str(m["name"]),
-            m.get("brand"),
-            m.get("model_number"),
-        )
-        for m in existing_materials
-    }
 
     seen_codes: set[str] = set()
-    seen_idents: set[tuple[str, str, str]] = set()
+    seen_uncoded_idents: set[tuple[str, str, str, str]] = set()
     rows_to_insert: list[dict[str, Any]] = []
-    skipped_duplicate_count = 0
 
     for row in payload.rows:
         if row.category_id is not None and str(row.category_id) not in valid_cat_ids:
@@ -510,33 +465,24 @@ async def _confirm_materials_import_locked(
             )
 
         code_key = row.material_code.strip().lower() if row.material_code else None
-        ident = normalize_identity_key(row.name, row.brand, row.model_number)
-
-        if (code_key and code_key in seen_codes) or ident in seen_idents:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                detail=f"Row {row.row_number}: duplicate item within import payload.",
-            )
-
-        is_existing_dup = (
-            (code_key is not None and code_key in existing_codes)
-            or ident in existing_idents
+        ident = normalize_identity_key(
+            row.name, row.brand, row.model_number, row.specifications
         )
-        if is_existing_dup:
-            if not payload.skip_duplicates:
-                raise HTTPException(
-                    status_code=status.HTTP_409_CONFLICT,
-                    detail=f"Row {row.row_number} ('{row.name}') matches an existing material. Existing prices cannot be overwritten.",
-                )
-            skipped_duplicate_count += 1
-            seen_idents.add(ident)
-            if code_key:
-                seen_codes.add(code_key)
-            continue
 
-        seen_idents.add(ident)
         if code_key:
+            if code_key in seen_codes:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    detail=f"Row {row.row_number}: duplicate material_code within import payload.",
+                )
             seen_codes.add(code_key)
+        else:
+            if ident in seen_uncoded_idents:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    detail=f"Row {row.row_number}: duplicate uncoded item within import payload.",
+                )
+            seen_uncoded_idents.add(ident)
 
         rows_to_insert.append(
             {
@@ -555,20 +501,17 @@ async def _confirm_materials_import_locked(
             }
         )
 
-    if not rows_to_insert:
-        return MaterialImportConfirmResponse(
-            inserted_count=0,
-            skipped_duplicate_count=skipped_duplicate_count,
-        )
-
+    # Duplicate enforcement against existing records happens atomically in PostgreSQL
+    # under pg_advisory_xact_lock + unique indexes inside import_materials_batch().
     rpc_result = await supabase.import_materials_batch(
         company_id=tenant.company_id,
         rows=rows_to_insert,
         access_token=tenant.user.access_token,
+        skip_duplicates=payload.skip_duplicates,
     )
     return MaterialImportConfirmResponse(
-        inserted_count=int(rpc_result.get("inserted_count", len(rows_to_insert))),
-        skipped_duplicate_count=skipped_duplicate_count,
+        inserted_count=int(rpc_result.get("inserted_count", 0)),
+        skipped_duplicate_count=int(rpc_result.get("skipped_duplicate_count", 0)),
     )
 
 

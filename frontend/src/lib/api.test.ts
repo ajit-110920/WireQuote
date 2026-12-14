@@ -3,13 +3,18 @@ import {
   ApiError,
   archiveCustomer,
   archiveMaterial,
+  archiveService,
   bootstrapMaterialDefaults,
+  bootstrapServiceDefaults,
   confirmMaterialsImport,
+  confirmServicesImport,
   createCompany,
   createCustomer,
   createMaterial,
   createMaterialCategory,
   createMaterialUnit,
+  createService,
+  createServiceCategory,
   fetchAuthMe,
   fetchCurrentCompany,
   fetchCustomer,
@@ -18,13 +23,19 @@ import {
   fetchMaterialCategories,
   fetchMaterials,
   fetchMaterialUnits,
+  fetchServiceCategories,
+  fetchServices,
+  fetchServiceUnits,
   getApiBaseUrl,
   previewMaterialsImport,
+  previewServicesImport,
   restoreCustomer,
   restoreMaterial,
+  restoreService,
   updateCurrentCompany,
   updateCustomer,
   updateMaterial,
+  updateService,
 } from '@/lib/api'
 
 describe('api client', () => {
@@ -446,6 +457,129 @@ describe('api client', () => {
     expect(prev.valid_count).toBe(1)
 
     const confirmed = await confirmMaterialsImport('jwt-token', companyId, {
+      rows: [],
+      skip_duplicates: true,
+    })
+    expect(confirmed.inserted_count).toBe(1)
+  })
+
+  it('calls tenant service, category, shared-unit, and import endpoints with X-Company-ID', async () => {
+    const companyId = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
+    const serviceId = 'dddddddd-dddd-dddd-dddd-dddddddddddd'
+    const service = {
+      id: serviceId,
+      company_id: companyId,
+      category_id: null,
+      category_name: 'Point Wiring',
+      unit_id: null,
+      unit_name: 'Point',
+      unit_symbol: 'pt',
+      name: 'Concealed Light Point',
+      service_code: 'SRV-PT-01',
+      description: 'Point wiring labour',
+      cost_price: '280.50',
+      selling_price: '450.00',
+      gst_rate: '18.00',
+      sac_code: '995461',
+      is_active: true,
+      created_by: '11111111-1111-1111-1111-111111111111',
+      created_at: '2026-12-14T00:00:00Z',
+      updated_at: '2026-12-14T00:00:00Z',
+    }
+
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: true, json: async () => [] })
+      .mockResolvedValueOnce({ ok: true, json: async () => [] })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ categories_added: 7, units_added: 4 }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          id: 'scat-1',
+          company_id: companyId,
+          name: 'Point Wiring',
+          description: null,
+          is_active: true,
+          created_by: 'u1',
+          created_at: '2026-12-14T00:00:00Z',
+          updated_at: '2026-12-14T00:00:00Z',
+        }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          items: [service],
+          total: 1,
+          page: 1,
+          page_size: 10,
+          total_pages: 1,
+        }),
+      })
+      .mockResolvedValueOnce({ ok: true, json: async () => service })
+      .mockResolvedValueOnce({ ok: true, json: async () => service })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ ...service, is_active: false }),
+      })
+      .mockResolvedValueOnce({ ok: true, json: async () => service })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          file_name: 'services.xlsx',
+          total_rows: 1,
+          valid_count: 1,
+          error_count: 0,
+          duplicate_count: 0,
+          rows: [],
+          warnings: [],
+        }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ inserted_count: 1, skipped_duplicate_count: 0 }),
+      })
+    vi.stubGlobal('fetch', fetchMock)
+
+    await fetchServiceCategories('jwt-token', companyId, 'active')
+    await fetchServiceUnits('jwt-token', companyId, 'active')
+    const boot = await bootstrapServiceDefaults('jwt-token', companyId)
+    expect(boot.categories_added).toBe(7)
+
+    await createServiceCategory('jwt-token', companyId, { name: 'Point Wiring' })
+    const srvList = await fetchServices('jwt-token', companyId, {
+      page: 1,
+      pageSize: 10,
+      search: 'Point',
+      status: 'active',
+    })
+    expect(srvList.items).toHaveLength(1)
+
+    await createService('jwt-token', companyId, {
+      name: 'Concealed Light Point',
+      cost_price: '280.50',
+      selling_price: '450.00',
+      gst_rate: '18.00',
+    })
+    await updateService('jwt-token', companyId, serviceId, {
+      selling_price: '480.00',
+    })
+    expect((await archiveService('jwt-token', companyId, serviceId)).is_active).toBe(
+      false,
+    )
+    expect((await restoreService('jwt-token', companyId, serviceId)).is_active).toBe(
+      true,
+    )
+
+    const file = new File([new Uint8Array([80, 75, 3, 4])], 'services.xlsx', {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    })
+    const prev = await previewServicesImport('jwt-token', companyId, file)
+    expect(prev.valid_count).toBe(1)
+
+    const confirmed = await confirmServicesImport('jwt-token', companyId, {
       rows: [],
       skip_duplicates: true,
     })

@@ -17,6 +17,7 @@ import { OnboardingPage } from '@/pages/OnboardingPage'
 import { ProductsPage } from '@/pages/ProductsPage'
 import { RegisterPage } from '@/pages/RegisterPage'
 import { ResetPasswordPage } from '@/pages/ResetPasswordPage'
+import { ServicesPage } from '@/pages/ServicesPage'
 
 export function AppRoutes() {
   return (
@@ -106,6 +107,16 @@ export function AppRoutes() {
           <ProtectedRoute>
             <CompanyRequiredRoute>
               <ProductsPage />
+            </CompanyRequiredRoute>
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/services"
+        element={
+          <ProtectedRoute>
+            <CompanyRequiredRoute>
+              <ServicesPage />
             </CompanyRequiredRoute>
           </ProtectedRoute>
         }

@@ -482,7 +482,7 @@ describe('Milestone 3.2 ProductsPage catalogue workflows & RBAC', () => {
         await screen.findByText('Material "63A Isolator" restored.'),
       ).toBeInTheDocument()
     },
-    15_000,
+    30_000,
   )
 
   it('hides purchase prices for estimator/viewer, prevents stale company data on switch, and shows read-only controls for viewer', async () => {

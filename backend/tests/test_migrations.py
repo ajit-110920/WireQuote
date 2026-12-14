@@ -8,6 +8,9 @@ MIGRATIONS_DIR = REPO_ROOT / "supabase" / "migrations"
 VERIFICATION_FILE = REPO_ROOT / "supabase" / "verification" / "verify_milestone_2_2.sql"
 VERIFICATION_3_1_FILE = REPO_ROOT / "supabase" / "verification" / "verify_milestone_3_1.sql"
 VERIFICATION_3_2_FILE = REPO_ROOT / "supabase" / "verification" / "verify_milestone_3_2.sql"
+VERIFICATION_3_3_FILE = REPO_ROOT / "supabase" / "verification" / "verify_milestone_3_3.sql"
+AUDIT_0007_FILE = REPO_ROOT / "supabase" / "verification" / "audit_materials_duplicates_pre_0007.sql"
+VERIFICATION_0007_FILE = REPO_ROOT / "supabase" / "verification" / "verify_0007_materials_duplicate_protection.sql"
 
 
 def test_migration_files_exist_in_order() -> None:
@@ -17,12 +20,17 @@ def test_migration_files_exist_in_order() -> None:
         "0003_storage_company_assets.sql",
         "0004_customers.sql",
         "0005_materials_catalogue.sql",
+        "0006_services_catalogue.sql",
+        "0007_materials_duplicate_protection.sql",
     ]
     for filename in expected:
         assert (MIGRATIONS_DIR / filename).is_file(), f"Missing {filename}"
     assert VERIFICATION_FILE.is_file()
     assert VERIFICATION_3_1_FILE.is_file()
     assert VERIFICATION_3_2_FILE.is_file()
+    assert VERIFICATION_3_3_FILE.is_file()
+    assert AUDIT_0007_FILE.is_file()
+    assert VERIFICATION_0007_FILE.is_file()
 
 
 def test_all_public_tables_have_rls_enabled_and_explicit_grants() -> None:
@@ -79,3 +87,36 @@ def test_materials_migration_enforces_cost_isolation_composite_fks_and_no_delete
     assert "numeric(5, 2)" in materials_sql
     assert "USING (public.is_company_admin(company_id))" in materials_sql
     assert "import_materials_batch" in materials_sql
+
+
+def test_services_migration_enforces_cost_isolation_composite_fks_db_uniques_and_no_delete() -> None:
+    services_sql = (MIGRATIONS_DIR / "0006_services_catalogue.sql").read_text(encoding="utf-8")
+    for tbl in ("service_categories", "services", "service_costs"):
+        assert f"ALTER TABLE public.{tbl} ENABLE ROW LEVEL SECURITY;" in services_sql
+        assert f"GRANT DELETE ON TABLE public.{tbl}" not in services_sql
+    assert "REFERENCES public.service_categories(company_id, id)" in services_sql
+    assert "REFERENCES public.material_units(company_id, id)" in services_sql
+    assert "REFERENCES public.services(company_id, id)" in services_sql
+    assert "uq_services_company_lower_code" in services_sql
+    assert "uq_services_company_lower_name" in services_sql
+    assert "pg_advisory_xact_lock" in services_sql
+    assert "numeric(12, 2)" in services_sql
+    assert "numeric(5, 2)" in services_sql
+    assert "USING (public.is_company_admin(company_id))" in services_sql
+    assert "import_services_batch" in services_sql
+
+
+def test_0007_materials_duplicate_protection_and_read_only_audit() -> None:
+    audit_sql = AUDIT_0007_FILE.read_text(encoding="utf-8")
+    upper_audit = re.sub(r"--.*", "", audit_sql).upper()
+    for dml in ("INSERT", "UPDATE", "DELETE", "MERGE", "DROP", "TRUNCATE"):
+        assert not re.search(rf"\b{dml}\b", upper_audit), f"Audit script must be read-only; found {dml}"
+
+    m0007_sql = (MIGRATIONS_DIR / "0007_materials_duplicate_protection.sql").read_text(encoding="utf-8")
+    assert "uq_materials_company_identity" in m0007_sql
+    assert "WHERE material_code IS NULL" in m0007_sql
+    assert "pg_advisory_xact_lock" in m0007_sql
+    assert "DROP FUNCTION IF EXISTS public.import_materials_batch(uuid, jsonb);" in m0007_sql
+    assert "p_skip_duplicates boolean DEFAULT false" in m0007_sql
+    assert "REVOKE ALL ON FUNCTION public.import_materials_batch(uuid, jsonb, boolean) FROM PUBLIC, anon;" in m0007_sql
+    assert "GRANT EXECUTE ON FUNCTION public.import_materials_batch(uuid, jsonb, boolean) TO authenticated;" in m0007_sql

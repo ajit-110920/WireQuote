@@ -347,3 +347,51 @@
 
 - **Vite Bundle-Size Advisory (Non-blocking):** Production build outputs `dist/assets/index-CltQSmAn.js` at `620.73 kB` (`168.71 kB` gzip), above Vite's `500 kB` chunk advisory threshold; route-based code splitting can be introduced in a future optimization pass.
 - Stopping here before **Milestone 3.3** pending user approval.
+
+---
+
+### Milestone 3.3: Labour & Service Catalogue + Additive Materials Concurrency Hardening (`0007`)
+
+**Status:** Completed (Live Verified)
+**Date:** 2026-12-14
+
+#### Completed Tasks
+
+1. **Database Schema, Internal Cost Confidentiality & Additive Duplicate Protection (`supabase/migrations/0006_services_catalogue.sql`, `supabase/migrations/0007_materials_duplicate_protection.sql`, `supabase/verification/`)**
+   - Created tenant-scoped `public.service_categories`, `public.services`, and separated confidential `public.service_costs` (using PostgreSQL `numeric(12,2)` / `numeric(5,2)` types and reusing `public.material_units` as shared measurement units).
+   - Enforced same-company composite foreign keys (`fk_services_company_category`, `fk_services_company_unit`, `fk_service_costs_company_service`), RLS isolation, non-empty normalized `service_code` uniqueness (`uq_services_company_lower_code`) and uncoded service name uniqueness, triggers guarding immutable audit fields and archive restrictions, `seed_default_service_catalog_metadata(uuid)` (zero fabricated services), and transactional `import_services_batch` with PostgreSQL `pg_advisory_xact_lock` (`SECURITY DEFINER SET search_path = ''`, withholding `DELETE` grants/policies).
+   - Preserved previously applied `0005_materials_catalogue.sql` untouched and introduced additive `0007_materials_duplicate_protection.sql`:
+     - Enforced partial uniqueness `uq_materials_company_identity` (`WHERE material_code IS NULL`) on normalized `(company_id, lower(btrim(name)), lower(btrim(coalesce(brand, ''))), lower(btrim(coalesce(model_number, ''))), md5(lower(btrim(coalesce(specifications, '')))))` plus lookup index `idx_materials_company_identity_lookup`, allowing legitimate material variants differing by `brand`, `model_number`, `specifications`, or distinct non-null `material_code`.
+     - Replaced the 2-argument `import_materials_batch(uuid, jsonb)` overload with `import_materials_batch(p_company_id uuid, p_rows jsonb, p_skip_duplicates boolean DEFAULT false)` using `pg_advisory_xact_lock` so cross-process bulk imports serialize atomically at the database level (`p_skip_duplicates = false` aborts cleanly with SQLSTATE `23505` / HTTP `409 Conflict`; `p_skip_duplicates = true` skips conflicting rows without overwriting existing rates).
+   - Applied all seven SQL steps in Supabase Dashboard SQL Editor cleanly (`0006_services_catalogue.sql`, `verify_milestone_3_3.sql` Parts A & B, read-only `audit_materials_duplicates_pre_0007.sql`, `0007_materials_duplicate_protection.sql`, and `verify_0007_materials_duplicate_protection.sql` Parts A & B).
+
+2. **Backend FastAPI Services API, Shared Catalogue/Excel Infrastructure & Concurrency Cleanup**
+   - Implemented `backend/app/api/routes/services.py`, `backend/app/schemas/service.py`, `backend/app/services/service_excel.py`, and shared catalogue/Excel utilities (`backend/app/schemas/catalogue_common.py`, `backend/app/services/excel_common.py`, `backend/app/core/tenant.py`, `backend/app/services/supabase_rest.py`).
+   - Enforced `Decimal` rate precision, SAC validation, zip-bomb/formula-cell rejection, export formula-injection neutralization, strict RBAC (`cost_price` restricted to `owner`/`admin`; `estimator` cannot read/write internal costs or archive/restore/import; `viewer` strictly read-only), and tenant isolation.
+   - Aligned `backend/app/services/material_excel.py` and `backend/app/api/routes/materials.py` with database uncoded identity rules and removed the resolved in-process `asyncio.Lock` (`_company_import_locks`) after PostgreSQL advisory locks were enforced across independent connections.
+   - Fixed intermittent sign-in session overwrite race in `frontend/src/context/AuthContext.tsx` (`current ?? data.session`) and added `leeway=10` in `backend/app/core/security.py` to tolerate minor JWT clock skew without weakening expiration validation.
+
+3. **Frontend Labour & Services UI & Shared Catalogue Controls**
+   - Implemented `frontend/src/pages/ServicesPage.tsx`, `frontend/src/components/services/{ServiceFormModal,ServiceDetailModal,ServiceImportModal}.tsx`, `frontend/src/types/service.ts`, and `frontend/src/lib/api.ts` service/category/Excel methods, plus navigation/dashboard updates (`App.tsx`, `DashboardLayout.tsx`, `DashboardPage.tsx`, keeping `Quotations` as `Coming Soon` with zero fabricated data).
+   - Keyed `ServicesWorkspace` by active company ID with `AbortController` cleanup to prevent stale service data on company switches or logout.
+
+4. **Automated & Live Verification Suites**
+   - Added `backend/tests/test_services_api.py` (4 tests), `backend/tests/test_services_live.py` (`@pytest.mark.live_supabase`, including independent-connection concurrency & transactional rollback), extended `backend/tests/test_migrations.py` (`test_services_migration_...`, `test_0007_materials_duplicate_protection_and_read_only_audit`), extended `backend/tests/test_materials_api.py` (`test_uncoded_materials_normalized_duplicates_legitimate_variants_rollback_and_cross_tenant`) and `backend/tests/test_materials_live.py` (uncoded duplicates, legitimate variants, transactional rollback, `skip_duplicates`, cross-tenant isolation, independent-connection concurrency via FastAPI + PostgREST RPC, 2-arg overload removal check, and direct-RPC RBAC), `frontend/src/pages/ServicesPage.test.tsx`, `frontend/e2e/mocked/milestone-3-3-services.mocked.spec.ts`, and `frontend/e2e/live/milestone-3-3-services.live.spec.ts`.
+
+#### Final Regression & Live Verification Results (`.\scripts\run-all-tests.ps1 -IncludeLiveE2E`)
+
+- **Total Run Duration:** `298.6s` (`5m 0s` wall-clock, exit code `0`, within `600s` overall deadline)
+- **Backend `pytest`**: **53 passed, 0 failed, 0 skipped** (`80.48s` / `1m 20s` — 48 offline unit/API/security/migration tests + 5 `@pytest.mark.live_supabase` suites)
+- **Frontend Lint (`oxlint`)**: **0 warnings, 0 errors** (`186ms` across 76 files, 116 rules)
+- **Frontend Unit/Integration (`vitest run`)**: **10 test files passed, 44 tests passed, 0 failed, 0 skipped** (`11.27s`)
+- **Frontend Production Build (`tsc -b && vite build`)**: **Succeeded** (`828ms`, 107 modules transformed)
+- **Playwright Chromium E2E (`npm run test:e2e`)**: **16 passed, 0 failed, 0 skipped, 0 blocked** (`3.2m`)
+  - `chromium-mocked`: **10 passed** (`4.1s`, `8.4s`, `2.4s`, `2.2s`, `1.2s`, `7.9s`, `1.3s`, `19.1s`, `6.4s`, `21.6s`)
+  - `chromium-live`: **6 passed** (`33.5s`, `14.4s`, `3.7s`, `15.3s`, `17.1s`, `15.8s`)
+- **Total Automated Tests Passed:** **113 passed (0 failed, 0 skipped, 0 blocked)**
+- **Git Exclusion & Credential Safety**: Confirmed `.env`, `backend/.env`, `frontend/.env`, and `frontend/.env.e2e` remain excluded via `.gitignore`; zero credentials or `service_role` keys committed or used.
+
+#### Configuration Notes & Non-Blocking Advisories
+
+- **Vite Bundle-Size Advisory (Non-blocking):** Production build outputs `dist/assets/index-5sbyJXmb.js` at `662.90 kB` (`176.45 kB` gzip), above Vite's `500 kB` chunk advisory threshold; deferred for route-based code splitting / Phase 3 optimization.
+- Stopping here before **Milestone 3.4** pending user approval.
