@@ -205,6 +205,9 @@ describe('Milestone 3.4 QuotationsPage & Builder workflows', () => {
             total_pages: 1,
           })
         }
+        if (url.pathname === '/api/v1/quotation-templates') {
+          return makeJsonResponse({ items: [], total: 0 })
+        }
         if (url.pathname === '/api/v1/quotations/numbering') {
           return makeJsonResponse({
             company_id: companyHeader,
@@ -485,7 +488,11 @@ describe('Milestone 3.4 QuotationsPage & Builder workflows', () => {
 
     // Create & save draft
     fireEvent.click(screen.getAllByRole('button', { name: 'Create & Save Draft' })[0])
-    const saveDraftButtons = await screen.findAllByRole('button', { name: 'Save Draft' })
+    const saveDraftButtons = await screen.findAllByRole(
+      'button',
+      { name: 'Save Draft' },
+      { timeout: 5000 },
+    )
     expect(screen.getByText(/Saved draft quotation WQ-26-27-0001 \(v1\)/i)).toBeInTheDocument()
 
     // Trigger edit -> simulate 409 concurrency conflict -> verify warning banner

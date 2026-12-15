@@ -50,6 +50,7 @@ test-results/
 playwright-report/
 blob-report/
 playwright/.cache/
+backend/samples/
 
 # OS & Editors
 .DS_Store

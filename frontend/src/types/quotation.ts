@@ -162,6 +162,7 @@ export interface QuotationSummaryResponse {
   status: QuotationStatus
   version: number
   revision_number: number
+  template_id?: string | null
   source_type: string
   title: string
   project_name: string | null

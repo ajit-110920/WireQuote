@@ -361,6 +361,7 @@ class QuotationSummaryResponse(BaseModel):
     status: QuotationStatus
     version: int
     revision_number: int
+    template_id: UUID | None = None
     source_type: str
     title: str
     project_name: str | None = None

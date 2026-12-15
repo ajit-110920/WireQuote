@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
+import { Link } from 'react-router-dom'
 import { DashboardLayout } from '@/components/layout/DashboardLayout'
 import { Alert } from '@/components/ui/Alert'
 import { Button } from '@/components/ui/Button'
@@ -516,6 +517,23 @@ export function CompanySettingsPage() {
             onRemoveLogo={removeLogo}
           />
         )}
+
+        <Card className="p-5 flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <h2 className="text-base font-semibold text-slate-900">
+              Quotation Document Templates &amp; Letterheads
+            </h2>
+            <p className="text-xs text-slate-600 mt-0.5">
+              Customize PDF and Word quotation layouts, letterhead images, authorized signatures, colors, and terms.
+            </p>
+          </div>
+          <Link
+            to="/settings/document-templates"
+            className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-800 hover:bg-slate-50"
+          >
+            Manage Document Templates
+          </Link>
+        </Card>
       </div>
     </DashboardLayout>
   )

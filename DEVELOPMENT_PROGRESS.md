@@ -445,3 +445,64 @@
 
 - **Frontend Bundle-Size Optimization Requirement (Deferred to Milestone 3.6):** Production build outputs `dist/assets/index-BpzsJHGF.js` at `712.93 kB` (`186.70 kB` gzip), above Vite's `500 kB` chunk warning threshold; route-based code splitting (`React.lazy` / dynamic imports) is scheduled for Milestone 3.6 optimization.
 - Stopping here before **Milestone 3.5** pending user approval.
+
+---
+
+### Milestone 3.5: Quotation Document & PDF/DOCX Generation with Customizable Templates
+
+**Status:** Completed (Live Verified)
+**Date:** 2026-12-15
+
+#### Completed Tasks
+
+1. **Database Schema, Storage Policies & Optimistic Concurrency Hardening (`supabase/migrations/0010_quotation_document_templates.sql`, `supabase/migrations/0011_quotation_template_concurrency_guard.sql`, `supabase/verification/`)**
+   - Created `public.quotation_document_templates` supporting three built-in layouts (`classic_contractor`, `modern_professional`, `detailed_boq`), configurable branding/colors/margins/visibility flags, dual-signature toggles (`show_customer_signature`, `customer_signatory_label`), `template_version` tracking, RLS, column-scoped `INSERT`/`UPDATE` grants (excluding `is_default`, `template_version`, and `DELETE`), path-traversal protection (`NOT LIKE '%..%'`), and `quotations.template_id` / `quotations.template_version` extensions with composite same-company FK (`fk_quotations_company_document_template`).
+   - Implemented `SECURITY DEFINER SET search_path = ''` RPCs `seed_default_quotation_document_templates`, `set_default_quotation_document_template`, and `set_quotation_document_template`, preserving `0009` revocations on `quotations` untouched.
+   - Aligned `'Classic Contractor'` starter defaults with compact 5-column contractor sheets (`No.`, `Particulars`, `Qty.`, `Rate`, `Amount`, `show_item_code = false`, `show_hsn_sac = false`, `show_discount_column = false`, `show_gst_column = false`, `show_gst_breakup = true`, `show_customer_signature = true`) while preserving `'Modern Professional'` and `'Detailed BOQ'`.
+   - Widened private `company-assets` storage RLS policies to support company-scoped `('logo', 'letterhead', 'signature')` folders without making the bucket public.
+   - Created additive migration `0011_quotation_template_concurrency_guard.sql` (without modifying `0010`) so `public.set_quotation_document_template` rejects omitted, `NULL`, `< 1`, or stale `p_expected_version` calls via direct PostgREST with SQLSTATE `40001`.
+   - Executed `0010_quotation_document_templates.sql`, `verify_milestone_3_5.sql` (Parts A & B), `0011_quotation_template_concurrency_guard.sql`, and `verify_0011_quotation_template_concurrency_guard.sql` (Parts A & B) cleanly in Supabase Dashboard SQL Editor.
+
+2. **Shared Document Pipeline, PDF (`ReportLab`) & Editable Word (`python-docx`) Generation**
+   - Implemented `backend/app/services/amount_in_words.py` (Indian `Crore`/`Lakh`/`Rupees`/`Paise` + multi-currency words), `backend/app/services/quotation_document_data.py` (`assemble_quotation_document_data`, `_dec2`/`_dec3` monetary normalization, Pillow image validation/sanitization up to `2 MB` / `4000x4000`, non-misleading hidden-column mode helpers), `backend/app/services/quotation_pdf.py` (`ReportLab 5.1.3` with system TTF `₹` glyph verification, repeated table headers, `Page X of Y` & draft watermark canvas), `backend/app/services/quotation_docx.py` (`python-docx 1.2.0` real editable OOXML tables/paragraphs with `w:tblHeader`, `w:cantSplit`, `PAGE`/`NUMPAGES` XML fields), and `backend/app/api/routes/quotation_documents.py` (`anyio.to_thread.run_sync` off-event-loop bounded by `asyncio.Semaphore(8)`).
+   - Preserved authoritative persisted quotation totals; excluded confidential `internal_notes`, `material_costs.purchase_price`, and `service_costs.cost_price` at query and schema boundaries.
+   - Prevented misleading hidden-column presentations: when `show_gst_column = false` in `exclusive` mode, rows and multi-section subtotals (`>= 2` sections) display pre-tax `line_net_amount` labeled `Amount (Excl. Tax)` reconciling `Qty × Rate` and `Gross Subtotal` directly above CGST/SGST/IGST; hidden discounts and GST treatments render inline disclosures beneath item descriptions.
+   - Required `AssignQuotationTemplateRequest.expected_version: int = Field(ge=1)` (`422` when omitted/`null`), preventing optimistic concurrency bypasses.
+   - Documented architecture, dependency licensing, performance benchmarks, and contractor archive structure alignment in `docs/QUOTATION_DOCUMENT_GENERATION.md` and pinned dependencies (`reportlab==5.1.3`, `python-docx==1.2.0`, `pillow==13.0.0`, `pymupdf==2.2` dev-only).
+
+3. **Frontend Document Templates Workspace & Document Preview Modal**
+   - Implemented `frontend/src/pages/DocumentTemplatesPage.tsx`, `frontend/src/components/quotations/QuotationDocumentPreviewModal.tsx`, `frontend/src/types/quotationDocument.ts`, and `frontend/src/lib/api.ts` / `frontend/src/lib/storage.ts` extensions (`letterhead` and `signature` private uploads with prior-asset cleanup).
+   - Wired `Preview` / `Preview Document` modal + `Document Templates` navigation into `QuotationEditorPage.tsx`, `QuotationsPage.tsx`, `DashboardLayout.tsx`, `DashboardPage.tsx`, and `App.tsx`, enforcing required `expected_version`, unsaved-change export guards, `Viewer` read-only template protection, and `To / M/s.` + section subtotal parity.
+
+4. **Automated & Live Verification Suites**
+   - Added `backend/tests/test_amount_in_words.py` (17 cases), `backend/tests/test_quotation_documents_api.py` (4 tests covering template RBAC, `422`/`409` concurrency enforcement, PDF/DOCX rendering, confidentiality, hidden-column reconciliation, multi-section subtotals, and concurrent rendering), `backend/tests/test_quotation_documents_live.py` (`@pytest.mark.live_supabase` covering omitted/`null`/`<1`/stale PostgREST & API version rejections leaving row state unchanged, template customization/default switch, PDF/DOCX reconciliation, confidentiality, cross-tenant Storage rejection, and PostgREST tamper/delete blocks), `0010` + `0011` static checks in `backend/tests/test_migrations.py`, `frontend/src/pages/DocumentTemplatesPage.test.tsx`, `frontend/e2e/mocked/milestone-3-5-documents.mocked.spec.ts`, and `frontend/e2e/live/milestone-3-5-documents.live.spec.ts`.
+   - Verified DOCX integrity via automated OOXML XML inspection (`zipfile` + `lxml.etree` + `python-docx` checking `w:tblHeader` and `w:cantSplit` across all 5 generated samples) and rasterized synthetic `Classic Contractor` PDF page 1 for visual verification; desktop Word COM automation was intentionally skipped.
+
+#### Final Regression & Live Verification Results (`.\scripts\run-all-tests.ps1 -IncludeLiveE2E`)
+
+- **Total Run Duration:** `545.7s` (`9m 7s`, exit code `0`, enforced within `600s` overall deadline)
+- **Backend `pytest`**: **99 passed, 0 failed, 0 skipped** (`147.99s` / `2m 27s` — offline PDF/DOCX/calculator/migration/API suites + 7 `@pytest.mark.live_supabase` integration suites)
+- **Frontend Lint (`oxlint`)**: **0 warnings, 0 errors** (`365ms` across 90 files, 116 rules)
+- **Frontend Unit/Integration (`vitest run`)**: **13 test files passed, 50 tests passed, 0 failed, 0 skipped** (`36.89s`)
+- **Frontend Production Build (`tsc -b && vite build`)**: **Succeeded** (`4.64s`, 111 modules transformed)
+- **Playwright Chromium E2E (`npm run test:e2e`)**: **21 passed, 0 failed, 0 skipped, 0 blocked** (`5.4m`)
+  - `chromium-mocked`: **13 passed** (`6.3s`, `8.4s`, `2.8s`, `2.5s`, `1.2s`, `9.2s`, `2.1s`, `30.5s`, `9.4s`, `21.4s`, `2.2s`, `8.4s`, `8.5s`)
+  - `chromium-live`: **8 passed** (`56.7s`, `9.4s`, `3.5s`, `15.9s`, `27.0s`, `27.8s`, `30.8s`, `6.9s`)
+- **Total Automated Tests Passed:** **170 passed (0 failed, 0 skipped, 0 blocked)**
+- **Git Exclusion & Credential Safety**: Confirmed `.env`, `backend/.env`, `frontend/.env`, `frontend/.env.e2e`, `backend/samples/`, and external historical reference files (`E:\WireQuote-References\all_quotations`) remain excluded and untracked by Git; zero credentials, confidential rates, or `service_role` keys committed or used.
+
+#### Remaining Limitations & Explicit Milestone 3.6 Implementation Backlog
+
+- **Remaining Milestone 3.5 limitations**:
+  - DOCX layout validation relies on automated OOXML XML inspection (`zipfile` + `lxml.etree` + `python-docx`) and text/table extraction tests; desktop Microsoft Word / LibreOffice visual rendering was not executed (`WINWORD.EXE` COM skipped).
+  - Draft document generation resolves the current template configuration (`quotations.template_version` records only the integer version number at assignment time) and current company branding until finalized snapshot archiving is added in Milestone 3.6.
+- **Explicit Milestone 3.6 Planned Scope (Pending Approval):**
+  1. Requested advance (authoritative advance request percentage/fixed calculation).
+  2. Actual advance received (recorded customer advance receipts).
+  3. Outstanding balance (`grand_total - actual_advance_received` enforced in DB and calculator).
+  4. Advance and balance document presentation across PDF, DOCX, and preview templates.
+  5. Quotation lifecycle and revisions (`draft`, `sent`, `approved`, `rejected`, `expired`, and revision workflows).
+  6. Immutable finalized document and template snapshots (freezing finalized PDFs and template config on finalization).
+  7. Historical branding consistency (preserving company profile & asset snapshots across finalized revisions).
+  8. **Frontend bundle optimization** (production build currently emits `dist/assets/index-BHbBcGMA.js` at `760.78 kB` / `196.60 kB` gzip above Vite's `500 kB` chunk advisory).
+- Stopping here before **Milestone 3.6** pending user approval.

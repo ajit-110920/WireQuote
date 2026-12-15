@@ -9,6 +9,7 @@ import { AuthCallbackPage } from '@/pages/AuthCallbackPage'
 import { CompanySettingsPage } from '@/pages/CompanySettingsPage'
 import { CustomersPage } from '@/pages/CustomersPage'
 import { DashboardPage } from '@/pages/DashboardPage'
+import { DocumentTemplatesPage } from '@/pages/DocumentTemplatesPage'
 import { ForgotPasswordPage } from '@/pages/ForgotPasswordPage'
 import { HealthStatusPage } from '@/pages/HealthStatusPage'
 import { LoginPage } from '@/pages/LoginPage'
@@ -75,6 +76,16 @@ export function AppRoutes() {
           <ProtectedRoute>
             <CompanyRequiredRoute>
               <CompanySettingsPage />
+            </CompanyRequiredRoute>
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/settings/document-templates"
+        element={
+          <ProtectedRoute>
+            <CompanyRequiredRoute>
+              <DocumentTemplatesPage />
             </CompanyRequiredRoute>
           </ProtectedRoute>
         }

@@ -8,6 +8,7 @@ import {
 } from 'react'
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import { DashboardLayout } from '@/components/layout/DashboardLayout'
+import { QuotationDocumentPreviewModal } from '@/components/quotations/QuotationDocumentPreviewModal'
 import { Alert } from '@/components/ui/Alert'
 import { Button } from '@/components/ui/Button'
 import { Card } from '@/components/ui/Card'
@@ -18,9 +19,12 @@ import {
   ApiError,
   calculateQuotationPreview,
   createQuotationDraft,
+  downloadQuotationDocx,
+  downloadQuotationPdf,
   fetchCustomers,
   fetchMaterials,
   fetchQuotationDetail,
+  fetchQuotationTemplates,
   fetchServices,
   updateQuotationDraft,
 } from '@/lib/api'
@@ -37,6 +41,7 @@ import type {
   TaxMode,
   TaxTreatment,
 } from '@/types/quotation'
+import type { QuotationDocumentTemplateResponse } from '@/types/quotationDocument'
 import type { ServiceResponse } from '@/types/service'
 
 interface DraftSection {
@@ -206,6 +211,10 @@ function QuotationEditorWorkspace({
   const [notice, setNotice] = useState<string | null>(() => locationState?.notice ?? null)
   const [showUnsavedPrompt, setShowUnsavedPrompt] = useState(false)
   const [reloadNonce, setReloadNonce] = useState(0)
+  const [docTemplates, setDocTemplates] = useState<QuotationDocumentTemplateResponse[]>([])
+  const [selectedTemplateId, setSelectedTemplateId] = useState<string>('')
+  const [docPreviewOpen, setDocPreviewOpen] = useState(false)
+  const [docDownloading, setDocDownloading] = useState<'pdf' | 'docx' | null>(null)
 
   const quoteLoadKey = quotationId ? `${companyId}:${quotationId}:${reloadNonce}` : ''
   const initialLoading = Boolean(quotationId) && loadedQuoteKey !== quoteLoadKey
@@ -284,6 +293,9 @@ function QuotationEditorWorkspace({
     setQuoteStatus(detail.status)
     setQuoteActive(detail.is_active)
     setVersion(detail.version)
+    if (detail.template_id) {
+      setSelectedTemplateId(detail.template_id)
+    }
     setCustomerId(detail.customer_id)
     setTitle(detail.title)
     setProjectName(detail.project_name ?? '')
@@ -750,6 +762,58 @@ function QuotationEditorWorkspace({
     navigate('/quotations')
   }
 
+  useEffect(() => {
+    const controller = new AbortController()
+    fetchQuotationTemplates(accessToken, companyId, false, controller.signal)
+      .then((res) => {
+        if (controller.signal.aborted) return
+        setDocTemplates(res.items)
+        setSelectedTemplateId((prev) => {
+          if (prev) return prev
+          const def = res.items.find((t) => t.is_default) ?? res.items[0]
+          return def?.id ?? ''
+        })
+      })
+      .catch(() => {
+        // Templates remain optional until user triggers document actions
+      })
+    return () => controller.abort()
+  }, [accessToken, companyId])
+
+  const handleDownloadSavedDocument = async (format: 'pdf' | 'docx') => {
+    if (!quotationId || isDirty) return
+    setSaveError(null)
+    setDocDownloading(format)
+    try {
+      const displayNum = quoteNumber ?? quotationId
+      if (format === 'pdf') {
+        await downloadQuotationPdf(
+          accessToken,
+          companyId,
+          quotationId,
+          displayNum,
+          selectedTemplateId || null,
+        )
+      } else {
+        await downloadQuotationDocx(
+          accessToken,
+          companyId,
+          quotationId,
+          displayNum,
+          selectedTemplateId || null,
+        )
+      }
+    } catch (err: unknown) {
+      setSaveError(
+        err instanceof ApiError
+          ? err.message
+          : `Failed to download ${format.toUpperCase()} document.`,
+      )
+    } finally {
+      setDocDownloading(null)
+    }
+  }
+
   if (initialLoading) {
     return (
       <Card className="p-6">
@@ -797,6 +861,59 @@ function QuotationEditorWorkspace({
           <Button type="button" variant="outline" onClick={handleBackClick}>
             Back to Quotations
           </Button>
+          {quotationId && (
+            <>
+              {docTemplates.length > 0 && (
+                <select
+                  aria-label="Select document template"
+                  value={selectedTemplateId}
+                  onChange={(e) => setSelectedTemplateId(e.target.value)}
+                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900"
+                >
+                  {docTemplates.map((tpl) => (
+                    <option key={tpl.id} value={tpl.id}>
+                      {tpl.name} ({tpl.paper_size})
+                    </option>
+                  ))}
+                </select>
+              )}
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setDocPreviewOpen(true)}
+              >
+                Preview Document
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                loading={docDownloading === 'pdf'}
+                disabled={isDirty || docDownloading !== null}
+                title={
+                  isDirty
+                    ? 'Save draft changes before downloading PDF'
+                    : undefined
+                }
+                onClick={() => void handleDownloadSavedDocument('pdf')}
+              >
+                Download PDF
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                loading={docDownloading === 'docx'}
+                disabled={isDirty || docDownloading !== null}
+                title={
+                  isDirty
+                    ? 'Save draft changes before downloading Word'
+                    : undefined
+                }
+                onClick={() => void handleDownloadSavedDocument('docx')}
+              >
+                Download Word
+              </Button>
+            </>
+          )}
           {!isReadOnly && (
             <Button type="submit" loading={saving}>
               {quotationId ? 'Save Draft' : 'Create & Save Draft'}
@@ -1672,6 +1789,26 @@ function QuotationEditorWorkspace({
           )}
         </Card>
       </div>
+
+      {docPreviewOpen && quotationId && (
+        <QuotationDocumentPreviewModal
+          accessToken={accessToken}
+          companyId={companyId}
+          quotationId={quotationId}
+          quotationNumber={quoteNumber ?? quotationId}
+          initialTemplateId={selectedTemplateId || null}
+          expectedVersion={version}
+          canAssignTemplate={!isReadOnly}
+          hasUnsavedChanges={isDirty}
+          onClose={() => setDocPreviewOpen(false)}
+          onTemplateAssigned={(tplId, nextVersion) => {
+            setSelectedTemplateId(tplId)
+            if (typeof nextVersion === 'number') {
+              setVersion(nextVersion)
+            }
+          }}
+        />
+      )}
 
       {/* Unsaved-Change Protection Prompt */}
       {showUnsavedPrompt && (

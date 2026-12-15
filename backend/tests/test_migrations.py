@@ -14,6 +14,8 @@ VERIFICATION_0007_FILE = REPO_ROOT / "supabase" / "verification" / "verify_0007_
 VERIFICATION_3_4_FILE = REPO_ROOT / "supabase" / "verification" / "verify_milestone_3_4.sql"
 AUDIT_0009_FILE = REPO_ROOT / "supabase" / "verification" / "audit_quotations_pre_0009.sql"
 VERIFICATION_0009_FILE = REPO_ROOT / "supabase" / "verification" / "verify_0009_quotation_financial_integrity.sql"
+VERIFICATION_3_5_FILE = REPO_ROOT / "supabase" / "verification" / "verify_milestone_3_5.sql"
+VERIFICATION_0011_FILE = REPO_ROOT / "supabase" / "verification" / "verify_0011_quotation_template_concurrency_guard.sql"
 
 
 def test_migration_files_exist_in_order() -> None:
@@ -27,6 +29,8 @@ def test_migration_files_exist_in_order() -> None:
         "0007_materials_duplicate_protection.sql",
         "0008_quotations.sql",
         "0009_quotation_financial_integrity.sql",
+        "0010_quotation_document_templates.sql",
+        "0011_quotation_template_concurrency_guard.sql",
     ]
     for filename in expected:
         assert (MIGRATIONS_DIR / filename).is_file(), f"Missing {filename}"
@@ -39,6 +43,8 @@ def test_migration_files_exist_in_order() -> None:
     assert VERIFICATION_3_4_FILE.is_file()
     assert AUDIT_0009_FILE.is_file()
     assert VERIFICATION_0009_FILE.is_file()
+    assert VERIFICATION_3_5_FILE.is_file()
+    assert VERIFICATION_0011_FILE.is_file()
 
 
 def test_all_public_tables_have_rls_enabled_and_explicit_grants() -> None:
@@ -181,3 +187,43 @@ def test_0009_quotation_financial_integrity_and_verification() -> None:
     assert "ROLLBACK;" in verify_sql
     assert "Direct UPDATE on quotations must be denied by PostgreSQL privileges" in verify_sql
     assert "Original Snapshot Name" in verify_sql
+
+
+def test_0010_quotation_document_templates_and_verification() -> None:
+    m0010_sql = (MIGRATIONS_DIR / "0010_quotation_document_templates.sql").read_text(encoding="utf-8")
+    verify_sql = VERIFICATION_3_5_FILE.read_text(encoding="utf-8")
+
+    assert "CREATE TABLE IF NOT EXISTS public.quotation_document_templates" in m0010_sql
+    assert "ALTER TABLE public.quotation_document_templates ENABLE ROW LEVEL SECURITY;" in m0010_sql
+    assert "REVOKE ALL ON TABLE public.quotation_document_templates FROM PUBLIC, anon, authenticated;" in m0010_sql
+    assert "GRANT SELECT ON TABLE public.quotation_document_templates TO authenticated;" in m0010_sql
+    assert "GRANT INSERT (" in m0010_sql
+    assert "GRANT UPDATE (" in m0010_sql
+    assert "GRANT SELECT, INSERT, UPDATE ON TABLE public.quotation_document_templates" not in m0010_sql
+    assert "is_default" in verify_sql
+    assert "NOT LIKE '%..%'" in m0010_sql
+    assert "v_existing.status <> 'draft'" in m0010_sql
+    assert "ERRCODE = '40001'" in m0010_sql
+    assert "show_customer_signature" in m0010_sql
+    assert "fk_quotations_company_document_template" in m0010_sql
+    assert "seed_default_quotation_document_templates" in m0010_sql
+    assert "set_default_quotation_document_template" in m0010_sql
+    assert "set_quotation_document_template" in m0010_sql
+    assert "IN ('logo', 'letterhead', 'signature')" in m0010_sql
+    assert "SECURITY DEFINER" in m0010_sql
+    assert "SET search_path = ''" in m0010_sql
+    assert "ROLLBACK;" in verify_sql
+    assert "Verify M35 Co A" in verify_sql
+
+
+def test_0011_template_concurrency_guard_and_verification() -> None:
+    m0011_sql = (MIGRATIONS_DIR / "0011_quotation_template_concurrency_guard.sql").read_text(encoding="utf-8")
+    verify_sql = VERIFICATION_0011_FILE.read_text(encoding="utf-8")
+
+    assert "CREATE OR REPLACE FUNCTION public.set_quotation_document_template(" in m0011_sql
+    assert "SECURITY DEFINER" in m0011_sql
+    assert "SET search_path = ''" in m0011_sql
+    assert "IF p_expected_version IS NULL OR p_expected_version < 1 OR v_existing.version <> p_expected_version THEN" in m0011_sql
+    assert "USING ERRCODE = '40001';" in m0011_sql
+    assert "ROLLBACK;" in verify_sql
+    assert "Verify 0011 Co" in verify_sql

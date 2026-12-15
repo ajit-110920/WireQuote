@@ -26,6 +26,11 @@ const NAV_ITEMS: NavItem[] = [
     label: 'Labour & Services',
     shortLabel: 'L',
   },
+  {
+    to: '/settings/document-templates',
+    label: 'Document Templates',
+    shortLabel: 'T',
+  },
   { to: '/settings/company', label: 'Company Settings', shortLabel: 'S' },
 ]
 

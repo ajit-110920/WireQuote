@@ -24,6 +24,13 @@ import type {
   QuotationSummaryResponse,
 } from '@/types/quotation'
 import type {
+  QuotationDocumentPreviewResponse,
+  QuotationDocumentTemplateCreatePayload,
+  QuotationDocumentTemplateResponse,
+  QuotationDocumentTemplateUpdatePayload,
+  QuotationTemplateListResponse,
+} from '@/types/quotationDocument'
+import type {
   BootstrapDefaultsResponse,
   MaterialCategoryPayload,
   MaterialCategoryResponse,
@@ -1166,5 +1173,149 @@ export async function restoreQuotation(
       companyId,
       fallbackError: 'Failed to restore quotation',
     },
+  )
+}
+
+export async function fetchQuotationTemplates(
+  accessToken: string,
+  companyId: string,
+  includeArchived = false,
+  signal?: AbortSignal,
+): Promise<QuotationTemplateListResponse> {
+  return requestJson<QuotationTemplateListResponse>(
+    `/api/v1/quotation-templates?include_archived=${includeArchived ? 'true' : 'false'}`,
+    {
+      method: 'GET',
+      accessToken,
+      companyId,
+      fallbackError: 'Failed to load quotation document templates',
+      signal,
+    },
+  )
+}
+
+export async function createQuotationTemplate(
+  accessToken: string,
+  companyId: string,
+  payload: QuotationDocumentTemplateCreatePayload,
+): Promise<QuotationDocumentTemplateResponse> {
+  return requestJson<QuotationDocumentTemplateResponse>('/api/v1/quotation-templates', {
+    method: 'POST',
+    accessToken,
+    companyId,
+    body: payload,
+    fallbackError: 'Failed to create document template',
+  })
+}
+
+export async function updateQuotationTemplate(
+  accessToken: string,
+  companyId: string,
+  templateId: string,
+  payload: QuotationDocumentTemplateUpdatePayload,
+): Promise<QuotationDocumentTemplateResponse> {
+  return requestJson<QuotationDocumentTemplateResponse>(
+    `/api/v1/quotation-templates/${encodeURIComponent(templateId)}`,
+    {
+      method: 'PATCH',
+      accessToken,
+      companyId,
+      body: payload,
+      fallbackError: 'Failed to update document template',
+    },
+  )
+}
+
+export async function setDefaultQuotationTemplate(
+  accessToken: string,
+  companyId: string,
+  templateId: string,
+): Promise<QuotationDocumentTemplateResponse> {
+  return requestJson<QuotationDocumentTemplateResponse>(
+    `/api/v1/quotation-templates/${encodeURIComponent(templateId)}/set-default`,
+    {
+      method: 'POST',
+      accessToken,
+      companyId,
+      fallbackError: 'Failed to set default document template',
+    },
+  )
+}
+
+export async function assignQuotationTemplate(
+  accessToken: string,
+  companyId: string,
+  quotationId: string,
+  templateId: string,
+  expectedVersion: number,
+): Promise<QuotationSummaryResponse> {
+  return requestJson<QuotationSummaryResponse>(
+    `/api/v1/quotations/${encodeURIComponent(quotationId)}/template`,
+    {
+      method: 'POST',
+      accessToken,
+      companyId,
+      body: {
+        template_id: templateId,
+        expected_version: expectedVersion,
+      },
+      fallbackError: 'Failed to assign template to quotation',
+    },
+  )
+}
+
+export async function fetchQuotationDocumentPreview(
+  accessToken: string,
+  companyId: string,
+  quotationId: string,
+  templateId?: string | null,
+  signal?: AbortSignal,
+): Promise<QuotationDocumentPreviewResponse> {
+  const qs = templateId ? `?template_id=${encodeURIComponent(templateId)}` : ''
+  return requestJson<QuotationDocumentPreviewResponse>(
+    `/api/v1/quotations/${encodeURIComponent(quotationId)}/documents/preview${qs}`,
+    {
+      method: 'GET',
+      accessToken,
+      companyId,
+      fallbackError: 'Failed to load quotation document preview',
+      signal,
+    },
+  )
+}
+
+export async function downloadQuotationPdf(
+  accessToken: string,
+  companyId: string,
+  quotationId: string,
+  quotationNumber: string,
+  templateId?: string | null,
+): Promise<void> {
+  const qs = templateId ? `?template_id=${encodeURIComponent(templateId)}` : ''
+  const safeBase = quotationNumber.replace(/[^A-Za-z0-9._-]+/g, '-') || 'quotation'
+  return downloadAuthenticatedBlob(
+    `/api/v1/quotations/${encodeURIComponent(quotationId)}/documents/pdf${qs}`,
+    accessToken,
+    companyId,
+    `${safeBase}.pdf`,
+    'Failed to download quotation PDF',
+  )
+}
+
+export async function downloadQuotationDocx(
+  accessToken: string,
+  companyId: string,
+  quotationId: string,
+  quotationNumber: string,
+  templateId?: string | null,
+): Promise<void> {
+  const qs = templateId ? `?template_id=${encodeURIComponent(templateId)}` : ''
+  const safeBase = quotationNumber.replace(/[^A-Za-z0-9._-]+/g, '-') || 'quotation'
+  return downloadAuthenticatedBlob(
+    `/api/v1/quotations/${encodeURIComponent(quotationId)}/documents/docx${qs}`,
+    accessToken,
+    companyId,
+    `${safeBase}.docx`,
+    'Failed to download quotation Word document',
   )
 }

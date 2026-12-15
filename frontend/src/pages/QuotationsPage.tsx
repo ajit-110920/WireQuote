@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { DashboardLayout } from '@/components/layout/DashboardLayout'
+import { QuotationDocumentPreviewModal } from '@/components/quotations/QuotationDocumentPreviewModal'
 import { QuotationNumberingModal } from '@/components/quotations/QuotationNumberingModal'
 import { Alert } from '@/components/ui/Alert'
 import { Button } from '@/components/ui/Button'
@@ -10,6 +11,8 @@ import { useTenant } from '@/context/tenant-context'
 import {
   ApiError,
   archiveQuotation,
+  downloadQuotationDocx,
+  downloadQuotationPdf,
   fetchQuotationNumbering,
   fetchQuotations,
   restoreQuotation,
@@ -68,6 +71,9 @@ function QuotationsWorkspace({
   const [numberingModalOpen, setNumberingModalOpen] = useState(false)
   const [archiveTarget, setArchiveTarget] =
     useState<QuotationSummaryResponse | null>(null)
+  const [previewTarget, setPreviewTarget] =
+    useState<QuotationSummaryResponse | null>(null)
+  const [downloadingKey, setDownloadingKey] = useState<string | null>(null)
   const [mutatingId, setMutatingId] = useState<string | null>(null)
   const [reloadNonce, setReloadNonce] = useState(0)
 
@@ -158,6 +164,42 @@ function QuotationsWorkspace({
     }
   }
 
+  const handleDownloadRowDocument = async (
+    quote: QuotationSummaryResponse,
+    format: 'pdf' | 'docx',
+  ) => {
+    const actionKey = `${quote.id}:${format}`
+    setDownloadingKey(actionKey)
+    setError(null)
+    try {
+      if (format === 'pdf') {
+        await downloadQuotationPdf(
+          accessToken,
+          companyId,
+          quote.id,
+          quote.quotation_number,
+          quote.template_id ?? null,
+        )
+      } else {
+        await downloadQuotationDocx(
+          accessToken,
+          companyId,
+          quote.id,
+          quote.quotation_number,
+          quote.template_id ?? null,
+        )
+      }
+    } catch (err: unknown) {
+      setError(
+        err instanceof ApiError
+          ? err.message
+          : `Failed to download quotation ${format.toUpperCase()}.`,
+      )
+    } finally {
+      setDownloadingKey(null)
+    }
+  }
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-4">
@@ -179,6 +221,13 @@ function QuotationsWorkspace({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => navigate('/settings/document-templates')}
+          >
+            Document Templates
+          </Button>
           {canArchiveOrConfigure && numberingConfig && (
             <Button
               type="button"
@@ -337,7 +386,35 @@ function QuotationsWorkspace({
                       {formatMoney(quote.grand_total, quote.currency_code)}
                     </td>
                     <td className="px-3 py-3 text-right whitespace-nowrap">
-                      <div className="inline-flex items-center gap-2">
+                      <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() => setPreviewTarget(quote)}
+                        >
+                          Preview
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          loading={downloadingKey === `${quote.id}:pdf`}
+                          disabled={downloadingKey !== null}
+                          onClick={() => void handleDownloadRowDocument(quote, 'pdf')}
+                        >
+                          PDF
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          loading={downloadingKey === `${quote.id}:docx`}
+                          disabled={downloadingKey !== null}
+                          onClick={() => void handleDownloadRowDocument(quote, 'docx')}
+                        >
+                          Word
+                        </Button>
                         <Button
                           type="button"
                           variant="outline"
@@ -417,6 +494,31 @@ function QuotationsWorkspace({
             setNotice(
               `Numbering updated. Next quote preview: ${updated.next_number_preview}`,
             )
+          }}
+        />
+      )}
+
+      {previewTarget && (
+        <QuotationDocumentPreviewModal
+          accessToken={accessToken}
+          companyId={companyId}
+          quotationId={previewTarget.id}
+          quotationNumber={previewTarget.quotation_number}
+          initialTemplateId={previewTarget.template_id ?? null}
+          expectedVersion={previewTarget.version}
+          canAssignTemplate={canEdit && previewTarget.is_active}
+          onClose={() => setPreviewTarget(null)}
+          onTemplateAssigned={(tplId, nextVersion) => {
+            setPreviewTarget((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    template_id: tplId,
+                    version: nextVersion ?? prev.version,
+                  }
+                : prev,
+            )
+            setReloadNonce((n) => n + 1)
           }}
         />
       )}

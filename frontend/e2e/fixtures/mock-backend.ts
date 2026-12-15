@@ -144,6 +144,7 @@ export interface MockQuotation {
   sequence_number: number
   status: string
   version: number
+  template_id?: string | null
   title: string
   project_name: string | null
   reference_number: string | null
@@ -184,6 +185,57 @@ export interface MockQuotation {
   updated_at: string
 }
 
+export interface MockDocumentTemplate {
+  id: string
+  company_id: string
+  name: string
+  layout_key: 'classic_contractor' | 'modern_professional' | 'detailed_boq'
+  description: string | null
+  is_default: boolean
+  is_active: boolean
+  template_version: number
+  document_title: string
+  paper_size: 'A4' | 'LETTER'
+  primary_color: string
+  accent_color: string
+  margin_top_mm: string
+  margin_bottom_mm: string
+  margin_left_mm: string
+  margin_right_mm: string
+  use_company_logo: boolean
+  letterhead_path: string | null
+  signature_path: string | null
+  header_text: string | null
+  footer_text: string | null
+  signatory_label: string
+  signatory_name: string | null
+  show_customer_signature: boolean
+  customer_signatory_label: string
+  show_company_address: boolean
+  show_company_gstin: boolean
+  show_company_contact: boolean
+  show_hsn_sac: boolean
+  show_item_code: boolean
+  show_item_description: boolean
+  show_discount_column: boolean
+  show_gst_column: boolean
+  show_gst_breakup: boolean
+  show_amount_in_words: boolean
+  show_payment_terms: boolean
+  show_terms_and_conditions: boolean
+  show_customer_notes: boolean
+  show_signature_block: boolean
+  show_page_numbers: boolean
+  show_draft_watermark: boolean
+  default_payment_terms: string | null
+  default_terms_and_conditions: string | null
+  default_customer_notes: string | null
+  created_by: string
+  updated_by: string
+  created_at: string
+  updated_at: string
+}
+
 export interface MockBackendState {
   userId: string
   email: string
@@ -200,6 +252,7 @@ export interface MockBackendState {
   quotationNumberConfigs: Map<string, MockQuotationNumberConfig>
   quotationSequences: Map<string, number>
   quotations: MockQuotation[]
+  documentTemplates: MockDocumentTemplate[]
   storageObjects: Map<string, Buffer>
   deletedStoragePaths: string[]
   lastCompanyHeaders: string[]
@@ -255,6 +308,7 @@ export async function installMockBackend(
     quotationNumberConfigs: new Map(),
     quotationSequences: new Map(),
     quotations: [],
+    documentTemplates: [],
     storageObjects: new Map(),
     deletedStoragePaths: [],
     lastCompanyHeaders: [],
@@ -2084,6 +2138,427 @@ export async function installMockBackend(
         }
         state.quotations[idx].is_active = action === 'restore'
         await fulfillJson(route, 200, state.quotations[idx])
+        return
+      }
+
+      const ensureCompanyTemplates = (cid: string) => {
+        const existing = state.documentTemplates.filter((t) => t.company_id === cid)
+        if (existing.length > 0) return existing
+        const now = new Date().toISOString()
+        const starters: Array<[string, 'classic_contractor' | 'modern_professional' | 'detailed_boq', boolean, string, string, string]> = [
+          ['Classic Contractor', 'classic_contractor', true, 'QUOTATION', '#1E293B', '#B45309'],
+          ['Modern Professional', 'modern_professional', false, 'COMMERCIAL QUOTATION', '#0F172A', '#0284C7'],
+          ['Detailed BOQ', 'detailed_boq', false, 'BILL OF QUANTITIES & QUOTATION', '#1E293B', '#047857'],
+        ]
+        for (const [tIdx, [name, layout_key, is_default, document_title, primary_color, accent_color]] of starters.entries()) {
+          state.documentTemplates.push({
+            id: `99999999-0000-0000-${cid.slice(0, 4)}-${String(tIdx + 1).padStart(12, '0')}`,
+            company_id: cid,
+            name,
+            layout_key,
+            description: `${name} layout`,
+            is_default,
+            is_active: true,
+            template_version: 1,
+            document_title,
+            paper_size: 'A4',
+            primary_color,
+            accent_color,
+            margin_top_mm: '16.0',
+            margin_bottom_mm: '16.0',
+            margin_left_mm: '14.0',
+            margin_right_mm: '14.0',
+            use_company_logo: true,
+            letterhead_path: null,
+            signature_path: null,
+            header_text: null,
+            footer_text: null,
+            signatory_label: 'Authorized Signatory',
+            signatory_name: null,
+            show_customer_signature: layout_key === 'classic_contractor',
+            customer_signatory_label:
+              layout_key === 'classic_contractor'
+                ? 'Customer Signature'
+                : 'Customer Acceptance / Signature',
+            show_company_address: true,
+            show_company_gstin: true,
+            show_company_contact: true,
+            show_hsn_sac: layout_key !== 'classic_contractor',
+            show_item_code: layout_key !== 'classic_contractor',
+            show_item_description: true,
+            show_discount_column: layout_key !== 'classic_contractor',
+            show_gst_column: layout_key !== 'classic_contractor',
+            show_gst_breakup: true,
+            show_amount_in_words: true,
+            show_payment_terms: true,
+            show_terms_and_conditions: true,
+            show_customer_notes: true,
+            show_signature_block: true,
+            show_page_numbers: true,
+            show_draft_watermark: true,
+            default_payment_terms: null,
+            default_terms_and_conditions: null,
+            default_customer_notes: null,
+            created_by: state.userId,
+            updated_by: state.userId,
+            created_at: now,
+            updated_at: now,
+          })
+        }
+        return state.documentTemplates.filter((t) => t.company_id === cid)
+      }
+
+      if (action === 'template' && request.method() === 'POST') {
+        if (!isEditor) {
+          await fulfillJson(route, 403, { detail: 'Editor required.' })
+          return
+        }
+        const body = request.postDataJSON() as { template_id?: string; expected_version?: number | null }
+        if (
+          body.expected_version === undefined ||
+          body.expected_version === null ||
+          !Number.isInteger(Number(body.expected_version)) ||
+          Number(body.expected_version) < 1
+        ) {
+          await fulfillJson(route, 422, {
+            detail: 'expected_version is required to assign a quotation template.',
+          })
+          return
+        }
+        if (Number(body.expected_version) !== state.quotations[idx].version) {
+          await fulfillJson(route, 409, {
+            detail: 'This quotation was modified by another session. Reload before saving.',
+          })
+          return
+        }
+        const cidTemplates = ensureCompanyTemplates(companyId)
+        const foundTpl = cidTemplates.find((t) => t.id === body.template_id && t.is_active)
+        if (!foundTpl) {
+          await fulfillJson(route, 404, { detail: 'Template not found.' })
+          return
+        }
+        state.quotations[idx].template_id = foundTpl.id
+        state.quotations[idx].version += 1
+        await fulfillJson(route, 200, state.quotations[idx])
+        return
+      }
+
+      if (action === 'documents' && request.method() === 'GET') {
+        const docFormat = parts[6] ?? ''
+        const q = state.quotations[idx]
+        const cidTemplates = ensureCompanyTemplates(companyId)
+        const reqTplId = url.searchParams.get('template_id') ?? q.template_id
+        const tpl =
+          cidTemplates.find((t) => t.id === reqTplId && t.is_active) ??
+          cidTemplates.find((t) => t.is_default) ??
+          cidTemplates[0]
+        if (!tpl) {
+          await fulfillJson(route, 404, { detail: 'Template not found.' })
+          return
+        }
+
+        if (docFormat === 'preview') {
+          await fulfillJson(route, 200, {
+            has_logo: Boolean(company.logo_path),
+            has_letterhead: Boolean(tpl.letterhead_path),
+            has_signature: Boolean(tpl.signature_path),
+            logo_data_uri: null,
+            letterhead_data_uri: null,
+            signature_data_uri: null,
+            document: {
+              quotation_id: q.id,
+              quotation_number: q.quotation_number,
+              financial_year: q.financial_year,
+              status: q.status,
+              is_active: q.is_active,
+              is_draft: q.status === 'draft',
+              version: q.version,
+              revision_number: 1,
+              title: q.title,
+              project_name: q.project_name,
+              reference_number: q.reference_number,
+              quotation_date: q.quotation_date,
+              validity_date: q.validity_date,
+              currency_code: q.currency_code,
+              company_state: q.company_state,
+              place_of_supply_state: q.place_of_supply_state,
+              gst_pricing_mode: q.gst_pricing_mode,
+              tax_mode: q.tax_mode,
+              resolved_tax_supply: q.resolved_tax_supply,
+              discount_type: q.discount_type,
+              discount_value: q.discount_value,
+              gross_subtotal: q.gross_subtotal,
+              item_discount_total: q.item_discount_total,
+              net_before_quote_discount: q.net_before_quote_discount,
+              quote_discount_amount: q.quote_discount_amount,
+              taxable_amount: q.taxable_amount,
+              tax_amount: q.tax_amount,
+              cgst_amount: q.cgst_amount,
+              sgst_amount: q.sgst_amount,
+              igst_amount: q.igst_amount,
+              grand_total: q.grand_total,
+              amount_in_words: `Rupees ${q.grand_total} Only`,
+              payment_terms: q.payment_terms,
+              terms_and_conditions: q.terms_and_conditions,
+              customer_notes: q.customer_notes,
+              non_invoice_notice: 'This document is a Commercial Quotation and not a Tax Invoice.',
+              company: {
+                id: company.id,
+                name: company.name,
+                email: company.email,
+                phone: company.phone,
+                address: company.address,
+                website: company.website,
+                tax_id: company.tax_id,
+              },
+              customer: {
+                id: q.customer_id,
+                customer_type: q.customer_type_snapshot,
+                name: q.customer_name_snapshot,
+                business_name: q.customer_business_name_snapshot,
+                contact_person: null,
+                email: null,
+                phone: null,
+                billing_address: null,
+                site_address: null,
+                city: null,
+                state: q.customer_state_snapshot,
+                postal_code: null,
+                country: 'India',
+                tax_id: null,
+              },
+              sections: q.sections,
+              items: q.items.map((it, i) => ({ serial_number: i + 1, ...it })),
+              template: tpl,
+            },
+          })
+          return
+        }
+
+        if (docFormat === 'pdf') {
+          const fakePdf = Buffer.from(
+            `%PDF-1.4\n% WireQuote Mock PDF ${q.quotation_number} ${q.grand_total}\n%%EOF\n`,
+            'utf-8',
+          )
+          await route.fulfill({
+            status: 200,
+            headers: {
+              'Content-Type': 'application/pdf',
+              'Content-Disposition': `attachment; filename="${q.quotation_number}.pdf"`,
+            },
+            body: fakePdf,
+          })
+          return
+        }
+
+        if (docFormat === 'docx') {
+          const fakeDocx = Buffer.from('PK\x03\x04WIREQUOTE-MOCK-DOCX', 'utf-8')
+          await route.fulfill({
+            status: 200,
+            headers: {
+              'Content-Type':
+                'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+              'Content-Disposition': `attachment; filename="${q.quotation_number}.docx"`,
+            },
+            body: fakeDocx,
+          })
+          return
+        }
+      }
+    }
+
+    if (
+      pathname === '/api/v1/quotation-templates' ||
+      pathname.startsWith('/api/v1/quotation-templates/')
+    ) {
+      const companyId = request.headers()['x-company-id']
+      if (!companyId) {
+        await fulfillJson(route, 400, { detail: 'X-Company-ID required' })
+        return
+      }
+      const membership = state.memberships.find(
+        (m) => m.company_id === companyId && m.is_active,
+      )
+      if (!membership) {
+        await fulfillJson(route, 403, { detail: 'Access denied.' })
+        return
+      }
+      const isAdmin = ['owner', 'admin'].includes(membership.role)
+
+      const ensureList = () => {
+        const existing = state.documentTemplates.filter((t) => t.company_id === companyId)
+        if (existing.length > 0) return existing
+        const now = new Date().toISOString()
+        const starters: Array<[string, 'classic_contractor' | 'modern_professional' | 'detailed_boq', boolean, string, string, string]> = [
+          ['Classic Contractor', 'classic_contractor', true, 'QUOTATION', '#1E293B', '#B45309'],
+          ['Modern Professional', 'modern_professional', false, 'COMMERCIAL QUOTATION', '#0F172A', '#0284C7'],
+          ['Detailed BOQ', 'detailed_boq', false, 'BILL OF QUANTITIES & QUOTATION', '#1E293B', '#047857'],
+        ]
+        for (const [tIdx, [name, layout_key, is_default, document_title, primary_color, accent_color]] of starters.entries()) {
+          state.documentTemplates.push({
+            id: `99999999-0000-0000-${companyId.slice(0, 4)}-${String(tIdx + 1).padStart(12, '0')}`,
+            company_id: companyId,
+            name,
+            layout_key,
+            description: `${name} layout`,
+            is_default,
+            is_active: true,
+            template_version: 1,
+            document_title,
+            paper_size: 'A4',
+            primary_color,
+            accent_color,
+            margin_top_mm: '16.0',
+            margin_bottom_mm: '16.0',
+            margin_left_mm: '14.0',
+            margin_right_mm: '14.0',
+            use_company_logo: true,
+            letterhead_path: null,
+            signature_path: null,
+            header_text: null,
+            footer_text: null,
+            signatory_label: 'Authorized Signatory',
+            signatory_name: null,
+            show_customer_signature: layout_key === 'classic_contractor',
+            customer_signatory_label:
+              layout_key === 'classic_contractor'
+                ? 'Customer Signature'
+                : 'Customer Acceptance / Signature',
+            show_company_address: true,
+            show_company_gstin: true,
+            show_company_contact: true,
+            show_hsn_sac: layout_key !== 'classic_contractor',
+            show_item_code: layout_key !== 'classic_contractor',
+            show_item_description: true,
+            show_discount_column: layout_key !== 'classic_contractor',
+            show_gst_column: layout_key !== 'classic_contractor',
+            show_gst_breakup: true,
+            show_amount_in_words: true,
+            show_payment_terms: true,
+            show_terms_and_conditions: true,
+            show_customer_notes: true,
+            show_signature_block: true,
+            show_page_numbers: true,
+            show_draft_watermark: true,
+            default_payment_terms: null,
+            default_terms_and_conditions: null,
+            default_customer_notes: null,
+            created_by: state.userId,
+            updated_by: state.userId,
+            created_at: now,
+            updated_at: now,
+          })
+        }
+        return state.documentTemplates.filter((t) => t.company_id === companyId)
+      }
+
+      if (pathname === '/api/v1/quotation-templates' && request.method() === 'GET') {
+        const items = ensureList()
+        await fulfillJson(route, 200, { items, total: items.length })
+        return
+      }
+      if (pathname === '/api/v1/quotation-templates' && request.method() === 'POST') {
+        if (!isAdmin) {
+          await fulfillJson(route, 403, { detail: 'Admin required.' })
+          return
+        }
+        ensureList()
+        const body = request.postDataJSON() as Record<string, unknown>
+        const now = new Date().toISOString()
+        const created: MockDocumentTemplate = {
+          id: `99999999-0000-0000-${companyId.slice(0, 4)}-${String(state.documentTemplates.length + 10).padStart(12, '0')}`,
+          company_id: companyId,
+          name: String(body.name ?? 'Custom Template'),
+          layout_key: (body.layout_key as MockDocumentTemplate['layout_key']) ?? 'classic_contractor',
+          description: (body.description as string | null) ?? null,
+          is_default: false,
+          is_active: true,
+          template_version: 1,
+          document_title: String(body.document_title ?? 'QUOTATION'),
+          paper_size: (body.paper_size as 'A4' | 'LETTER') ?? 'A4',
+          primary_color: String(body.primary_color ?? '#1E293B'),
+          accent_color: String(body.accent_color ?? '#B45309'),
+          margin_top_mm: String(body.margin_top_mm ?? '16.0'),
+          margin_bottom_mm: String(body.margin_bottom_mm ?? '16.0'),
+          margin_left_mm: String(body.margin_left_mm ?? '14.0'),
+          margin_right_mm: String(body.margin_right_mm ?? '14.0'),
+          use_company_logo: Boolean(body.use_company_logo ?? true),
+          letterhead_path: null,
+          signature_path: null,
+          header_text: (body.header_text as string | null) ?? null,
+          footer_text: (body.footer_text as string | null) ?? null,
+          signatory_label: String(body.signatory_label ?? 'Authorized Signatory'),
+          signatory_name: (body.signatory_name as string | null) ?? null,
+          show_customer_signature: Boolean(body.show_customer_signature ?? false),
+          customer_signatory_label: String(
+            body.customer_signatory_label ?? 'Customer Acceptance / Signature',
+          ),
+          show_company_address: Boolean(body.show_company_address ?? true),
+          show_company_gstin: Boolean(body.show_company_gstin ?? true),
+          show_company_contact: Boolean(body.show_company_contact ?? true),
+          show_hsn_sac: Boolean(body.show_hsn_sac ?? true),
+          show_item_code: Boolean(body.show_item_code ?? true),
+          show_item_description: Boolean(body.show_item_description ?? true),
+          show_discount_column: Boolean(body.show_discount_column ?? true),
+          show_gst_column: Boolean(body.show_gst_column ?? true),
+          show_gst_breakup: Boolean(body.show_gst_breakup ?? true),
+          show_amount_in_words: Boolean(body.show_amount_in_words ?? true),
+          show_payment_terms: Boolean(body.show_payment_terms ?? true),
+          show_terms_and_conditions: Boolean(body.show_terms_and_conditions ?? true),
+          show_customer_notes: Boolean(body.show_customer_notes ?? true),
+          show_signature_block: Boolean(body.show_signature_block ?? true),
+          show_page_numbers: Boolean(body.show_page_numbers ?? true),
+          show_draft_watermark: Boolean(body.show_draft_watermark ?? true),
+          default_payment_terms: (body.default_payment_terms as string | null) ?? null,
+          default_terms_and_conditions: (body.default_terms_and_conditions as string | null) ?? null,
+          default_customer_notes: (body.default_customer_notes as string | null) ?? null,
+          created_by: state.userId,
+          updated_by: state.userId,
+          created_at: now,
+          updated_at: now,
+        }
+        state.documentTemplates.push(created)
+        await fulfillJson(route, 201, created)
+        return
+      }
+
+      const parts = pathname.split('/')
+      const tid = parts[4] ?? ''
+      const tAction = parts[5] ?? ''
+      ensureList()
+      const idx = state.documentTemplates.findIndex(
+        (t) => t.id === tid && t.company_id === companyId,
+      )
+      if (idx === -1) {
+        await fulfillJson(route, 404, { detail: 'Template not found.' })
+        return
+      }
+      if (!tAction && request.method() === 'PATCH') {
+        if (!isAdmin) {
+          await fulfillJson(route, 403, { detail: 'Admin required.' })
+          return
+        }
+        const body = request.postDataJSON() as Partial<MockDocumentTemplate>
+        state.documentTemplates[idx] = {
+          ...state.documentTemplates[idx],
+          ...body,
+          template_version: state.documentTemplates[idx].template_version + 1,
+          updated_at: new Date().toISOString(),
+        }
+        await fulfillJson(route, 200, state.documentTemplates[idx])
+        return
+      }
+      if (tAction === 'set-default' && request.method() === 'POST') {
+        if (!isAdmin) {
+          await fulfillJson(route, 403, { detail: 'Admin required.' })
+          return
+        }
+        for (const t of state.documentTemplates) {
+          if (t.company_id === companyId) {
+            t.is_default = t.id === tid
+          }
+        }
+        await fulfillJson(route, 200, state.documentTemplates[idx])
         return
       }
     }

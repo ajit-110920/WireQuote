@@ -14,7 +14,7 @@ WireQuote follows a decoupled client-server SaaS architecture with strict separa
 ┌──────────────────────────────────────────────────────────┐
 │                 Backend API (FastAPI)                    │
 │  Config • Auth Verification • Tenant Guard • Services    │
-│  AI Quotation Engine • WeasyPrint (PDF) • python-docx    │
+│  Calculation Engine • ReportLab (PDF) • python-docx      │
 └──────────────┬───────────────────────────┬───────────────┘
                │                           │
                ▼                           ▼

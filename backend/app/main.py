@@ -11,6 +11,7 @@ from app.api.routes.companies import router as companies_router
 from app.api.routes.customers import router as customers_router
 from app.api.routes.health import router as health_router
 from app.api.routes.materials import router as materials_router
+from app.api.routes.quotation_documents import router as quotation_documents_router
 from app.api.routes.quotations import router as quotations_router
 from app.api.routes.services import router as services_router
 from app.core.config import Settings, get_settings
@@ -50,6 +51,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(customers_router, prefix=app_settings.api_v1_prefix)
     application.include_router(materials_router, prefix=app_settings.api_v1_prefix)
     application.include_router(quotations_router, prefix=app_settings.api_v1_prefix)
+    application.include_router(quotation_documents_router, prefix=app_settings.api_v1_prefix)
     application.include_router(services_router, prefix=app_settings.api_v1_prefix)
 
     return application

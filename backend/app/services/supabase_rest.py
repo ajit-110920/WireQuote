@@ -4,6 +4,7 @@ import asyncio
 from http.cookiejar import CookieJar
 import re
 from typing import Any
+from urllib.parse import quote
 from uuid import UUID
 from weakref import WeakKeyDictionary
 
@@ -895,7 +896,7 @@ class SupabaseRestClient:
     def _quotation_select_clause(include_internal_notes: bool) -> str:
         base_cols = (
             "id,company_id,customer_id,quotation_number,financial_year,sequence_number,"
-            "status,version,revision_number,source_type,title,project_name,reference_number,"
+            "status,version,revision_number,template_id,source_type,title,project_name,reference_number,"
             "quotation_date,validity_date,currency_code,"
             "customer_type_snapshot,customer_name_snapshot,customer_business_name_snapshot,"
             "customer_contact_person_snapshot,customer_email_snapshot,customer_phone_snapshot,"
@@ -1144,6 +1145,216 @@ class SupabaseRestClient:
         )
         if isinstance(row, dict) and row.get("id"):
             return row
+        return None
+
+    async def download_storage_object(
+        self,
+        object_path: str,
+        access_token: str,
+        *,
+        bucket: str = "company-assets",
+        max_bytes: int = 2 * 1024 * 1024,
+    ) -> bytes | None:
+        """Download a private storage object using the caller's verified JWT."""
+        base_url, publishable_key = self._ensure_configured()
+        safe_path = quote(object_path.lstrip("/"), safe="/")
+        url = f"{base_url}/storage/v1/object/authenticated/{quote(bucket, safe='')}/{safe_path}"
+        headers = {
+            "apikey": publishable_key,
+            "Authorization": f"Bearer {access_token}",
+        }
+        client = self._get_shared_client()
+        try:
+            response = await client.request("GET", url, headers=headers)
+            client.cookies.clear()
+        except httpx2.HTTPError as exc:
+            await self._discard_shared_client()
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="Unable to retrieve company branding asset.",
+            ) from exc
+
+        if response.status_code == status.HTTP_401_UNAUTHORIZED:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Authentication rejected while retrieving company branding asset.",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+        if response.status_code == status.HTTP_403_FORBIDDEN:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="You do not have permission to access this company branding asset.",
+            )
+        if response.status_code in {status.HTTP_400_BAD_REQUEST, status.HTTP_404_NOT_FOUND}:
+            return None
+        if response.status_code >= 400:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="Failed to retrieve company branding asset.",
+            )
+
+        raw = response.content
+        if len(raw) > max_bytes:
+            return None
+        return raw
+
+    _DOCUMENT_TEMPLATE_COLUMNS = (
+        "id,company_id,name,layout_key,description,is_default,is_active,template_version,"
+        "document_title,paper_size,primary_color,accent_color,"
+        "margin_top_mm,margin_bottom_mm,margin_left_mm,margin_right_mm,"
+        "use_company_logo,letterhead_path,signature_path,header_text,footer_text,"
+        "signatory_label,signatory_name,show_customer_signature,customer_signatory_label,"
+        "show_company_address,show_company_gstin,show_company_contact,"
+        "show_hsn_sac,show_item_code,show_item_description,"
+        "show_discount_column,show_gst_column,show_gst_breakup,show_amount_in_words,"
+        "show_payment_terms,show_terms_and_conditions,show_customer_notes,"
+        "show_signature_block,show_page_numbers,show_draft_watermark,"
+        "default_payment_terms,default_terms_and_conditions,default_customer_notes,"
+        "created_by,updated_by,created_at,updated_at"
+    )
+
+    async def list_quotation_document_templates(
+        self,
+        company_id: UUID,
+        access_token: str,
+        *,
+        include_archived: bool = False,
+    ) -> list[dict[str, Any]]:
+        params: dict[str, str] = {
+            "company_id": f"eq.{company_id}",
+            "select": self._DOCUMENT_TEMPLATE_COLUMNS,
+            "order": "is_active.desc,is_default.desc,name.asc",
+        }
+        if not include_archived:
+            params["is_active"] = "eq.true"
+
+        rows = await self._request(
+            "GET",
+            "/quotation_document_templates",
+            access_token,
+            params=params,
+        )
+        items = rows if isinstance(rows, list) else []
+        if not items:
+            seeded = await self._request(
+                "POST",
+                "/rpc/seed_default_quotation_document_templates",
+                access_token,
+                json_body={"p_company_id": str(company_id)},
+            )
+            if isinstance(seeded, list):
+                items = [row for row in seeded if include_archived or row.get("is_active", True)]
+        return items
+
+    async def get_quotation_document_template(
+        self,
+        company_id: UUID,
+        template_id: UUID,
+        access_token: str,
+    ) -> dict[str, Any] | None:
+        rows = await self._request(
+            "GET",
+            "/quotation_document_templates",
+            access_token,
+            params={
+                "company_id": f"eq.{company_id}",
+                "id": f"eq.{template_id}",
+                "select": self._DOCUMENT_TEMPLATE_COLUMNS,
+                "limit": "1",
+            },
+        )
+        if isinstance(rows, list) and rows:
+            return rows[0]
+        return None
+
+    async def create_quotation_document_template(
+        self,
+        payload: dict[str, Any],
+        access_token: str,
+    ) -> dict[str, Any]:
+        rows = await self._request(
+            "POST",
+            "/quotation_document_templates",
+            access_token,
+            json_body=payload,
+            extra_headers={"Prefer": "return=representation"},
+        )
+        if isinstance(rows, list) and rows:
+            return rows[0]
+        if isinstance(rows, dict):
+            return rows
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Unexpected response while creating document template.",
+        )
+
+    async def update_quotation_document_template(
+        self,
+        company_id: UUID,
+        template_id: UUID,
+        updates: dict[str, Any],
+        access_token: str,
+    ) -> dict[str, Any] | None:
+        rows = await self._request(
+            "PATCH",
+            "/quotation_document_templates",
+            access_token,
+            params={
+                "id": f"eq.{template_id}",
+                "company_id": f"eq.{company_id}",
+                "select": self._DOCUMENT_TEMPLATE_COLUMNS,
+            },
+            json_body=updates,
+            extra_headers={"Prefer": "return=representation"},
+        )
+        if isinstance(rows, list) and rows:
+            return rows[0]
+        return None
+
+    async def set_default_quotation_document_template(
+        self,
+        company_id: UUID,
+        template_id: UUID,
+        access_token: str,
+    ) -> dict[str, Any]:
+        result = await self._request(
+            "POST",
+            "/rpc/set_default_quotation_document_template",
+            access_token,
+            json_body={
+                "p_company_id": str(company_id),
+                "p_template_id": str(template_id),
+            },
+        )
+        if isinstance(result, dict) and result.get("id"):
+            return result
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Unexpected response while updating default document template.",
+        )
+
+    async def set_quotation_document_template(
+        self,
+        company_id: UUID,
+        quotation_id: UUID,
+        template_id: UUID,
+        access_token: str,
+        *,
+        expected_version: int,
+    ) -> dict[str, Any] | None:
+        result = await self._request(
+            "POST",
+            "/rpc/set_quotation_document_template",
+            access_token,
+            json_body={
+                "p_company_id": str(company_id),
+                "p_quotation_id": str(quotation_id),
+                "p_template_id": str(template_id),
+                "p_expected_version": expected_version,
+            },
+        )
+        if isinstance(result, dict) and result.get("id"):
+            return result
         return None
 
     @staticmethod
@@ -1455,7 +1666,7 @@ class SupabaseRestClient:
     def _quotation_select_clause(include_internal_notes: bool) -> str:
         base_cols = (
             "id,company_id,customer_id,quotation_number,financial_year,sequence_number,"
-            "status,version,revision_number,source_type,title,project_name,reference_number,"
+            "status,version,revision_number,template_id,source_type,title,project_name,reference_number,"
             "quotation_date,validity_date,currency_code,"
             "customer_type_snapshot,customer_name_snapshot,customer_business_name_snapshot,"
             "customer_contact_person_snapshot,customer_email_snapshot,customer_phone_snapshot,"
@@ -1704,6 +1915,216 @@ class SupabaseRestClient:
         )
         if isinstance(row, dict) and row.get("id"):
             return row
+        return None
+
+    async def download_storage_object(
+        self,
+        object_path: str,
+        access_token: str,
+        *,
+        bucket: str = "company-assets",
+        max_bytes: int = 2 * 1024 * 1024,
+    ) -> bytes | None:
+        """Download a private storage object using the caller's verified JWT."""
+        base_url, publishable_key = self._ensure_configured()
+        safe_path = quote(object_path.lstrip("/"), safe="/")
+        url = f"{base_url}/storage/v1/object/authenticated/{quote(bucket, safe='')}/{safe_path}"
+        headers = {
+            "apikey": publishable_key,
+            "Authorization": f"Bearer {access_token}",
+        }
+        client = self._get_shared_client()
+        try:
+            response = await client.request("GET", url, headers=headers)
+            client.cookies.clear()
+        except httpx2.HTTPError as exc:
+            await self._discard_shared_client()
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="Unable to retrieve company branding asset.",
+            ) from exc
+
+        if response.status_code == status.HTTP_401_UNAUTHORIZED:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Authentication rejected while retrieving company branding asset.",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+        if response.status_code == status.HTTP_403_FORBIDDEN:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="You do not have permission to access this company branding asset.",
+            )
+        if response.status_code in {status.HTTP_400_BAD_REQUEST, status.HTTP_404_NOT_FOUND}:
+            return None
+        if response.status_code >= 400:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="Failed to retrieve company branding asset.",
+            )
+
+        raw = response.content
+        if len(raw) > max_bytes:
+            return None
+        return raw
+
+    _DOCUMENT_TEMPLATE_COLUMNS = (
+        "id,company_id,name,layout_key,description,is_default,is_active,template_version,"
+        "document_title,paper_size,primary_color,accent_color,"
+        "margin_top_mm,margin_bottom_mm,margin_left_mm,margin_right_mm,"
+        "use_company_logo,letterhead_path,signature_path,header_text,footer_text,"
+        "signatory_label,signatory_name,show_customer_signature,customer_signatory_label,"
+        "show_company_address,show_company_gstin,show_company_contact,"
+        "show_hsn_sac,show_item_code,show_item_description,"
+        "show_discount_column,show_gst_column,show_gst_breakup,show_amount_in_words,"
+        "show_payment_terms,show_terms_and_conditions,show_customer_notes,"
+        "show_signature_block,show_page_numbers,show_draft_watermark,"
+        "default_payment_terms,default_terms_and_conditions,default_customer_notes,"
+        "created_by,updated_by,created_at,updated_at"
+    )
+
+    async def list_quotation_document_templates(
+        self,
+        company_id: UUID,
+        access_token: str,
+        *,
+        include_archived: bool = False,
+    ) -> list[dict[str, Any]]:
+        params: dict[str, str] = {
+            "company_id": f"eq.{company_id}",
+            "select": self._DOCUMENT_TEMPLATE_COLUMNS,
+            "order": "is_active.desc,is_default.desc,name.asc",
+        }
+        if not include_archived:
+            params["is_active"] = "eq.true"
+
+        rows = await self._request(
+            "GET",
+            "/quotation_document_templates",
+            access_token,
+            params=params,
+        )
+        items = rows if isinstance(rows, list) else []
+        if not items:
+            seeded = await self._request(
+                "POST",
+                "/rpc/seed_default_quotation_document_templates",
+                access_token,
+                json_body={"p_company_id": str(company_id)},
+            )
+            if isinstance(seeded, list):
+                items = [row for row in seeded if include_archived or row.get("is_active", True)]
+        return items
+
+    async def get_quotation_document_template(
+        self,
+        company_id: UUID,
+        template_id: UUID,
+        access_token: str,
+    ) -> dict[str, Any] | None:
+        rows = await self._request(
+            "GET",
+            "/quotation_document_templates",
+            access_token,
+            params={
+                "company_id": f"eq.{company_id}",
+                "id": f"eq.{template_id}",
+                "select": self._DOCUMENT_TEMPLATE_COLUMNS,
+                "limit": "1",
+            },
+        )
+        if isinstance(rows, list) and rows:
+            return rows[0]
+        return None
+
+    async def create_quotation_document_template(
+        self,
+        payload: dict[str, Any],
+        access_token: str,
+    ) -> dict[str, Any]:
+        rows = await self._request(
+            "POST",
+            "/quotation_document_templates",
+            access_token,
+            json_body=payload,
+            extra_headers={"Prefer": "return=representation"},
+        )
+        if isinstance(rows, list) and rows:
+            return rows[0]
+        if isinstance(rows, dict):
+            return rows
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Unexpected response while creating document template.",
+        )
+
+    async def update_quotation_document_template(
+        self,
+        company_id: UUID,
+        template_id: UUID,
+        updates: dict[str, Any],
+        access_token: str,
+    ) -> dict[str, Any] | None:
+        rows = await self._request(
+            "PATCH",
+            "/quotation_document_templates",
+            access_token,
+            params={
+                "id": f"eq.{template_id}",
+                "company_id": f"eq.{company_id}",
+                "select": self._DOCUMENT_TEMPLATE_COLUMNS,
+            },
+            json_body=updates,
+            extra_headers={"Prefer": "return=representation"},
+        )
+        if isinstance(rows, list) and rows:
+            return rows[0]
+        return None
+
+    async def set_default_quotation_document_template(
+        self,
+        company_id: UUID,
+        template_id: UUID,
+        access_token: str,
+    ) -> dict[str, Any]:
+        result = await self._request(
+            "POST",
+            "/rpc/set_default_quotation_document_template",
+            access_token,
+            json_body={
+                "p_company_id": str(company_id),
+                "p_template_id": str(template_id),
+            },
+        )
+        if isinstance(result, dict) and result.get("id"):
+            return result
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Unexpected response while updating default document template.",
+        )
+
+    async def set_quotation_document_template(
+        self,
+        company_id: UUID,
+        quotation_id: UUID,
+        template_id: UUID,
+        access_token: str,
+        *,
+        expected_version: int,
+    ) -> dict[str, Any] | None:
+        result = await self._request(
+            "POST",
+            "/rpc/set_quotation_document_template",
+            access_token,
+            json_body={
+                "p_company_id": str(company_id),
+                "p_quotation_id": str(quotation_id),
+                "p_template_id": str(template_id),
+                "p_expected_version": expected_version,
+            },
+        )
+        if isinstance(result, dict) and result.get("id"):
+            return result
         return None
 
 
