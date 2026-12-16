@@ -46,3 +46,8 @@ All monetary calculations are executed server-side using Python `decimal.Decimal
 - **Historical Snapshots & Authorized Overrides:** Customer billing/site/tax details are captured authoritatively from `public.customers` on quotation creation and preserved unchanged during subsequent draft edits unless `customer_id` changes or `refresh_customer_snapshot = true` is explicitly passed. Per-line descriptions, units, GST rates, and authorized contractor `unit_price` overrides are persisted per quotation independently of future catalogue edits.
 - **Cost Confidentiality:** `quotations` and `quotation_items` never store or join `material_costs` (`purchase_price`) or `service_costs` (`cost_price`). Contractor `internal_notes` are stored in `public.quotation_internal_notes` with RLS denying `viewer` reads/writes.
 - **Optimistic Concurrency:** Updates check `p_expected_version` under `SELECT ... FOR UPDATE`; stale saves raise SQLSTATE `40001` mapped to HTTP `409 Conflict`, preventing silent overwrites.
+
+## 4. Requested Advance & Payment Balance Invariants (`0012`)
+
+- **Requested Advance:** Supports `requested_advance_type` (`none`, `percentage`, `fixed`) validated in `Decimal` (`quotation_calculator.py`) and PostgreSQL (`chk_quotations_requested_advance_math` in `0012`). `percentage` is bounded `0..100` and computed as `round2(grand_total * value / 100)`; `fixed` is bounded `0..grand_total`.
+- **Balance Reconciliation:** Quotations enforce `total_received >= 0`, `outstanding_balance >= 0`, and `total_received + outstanding_balance = grand_total` via `chk_quotations_payment_balance_math`. Authoritative totals never change after finalization when payments or reversals are recorded in `quotation_payments`.

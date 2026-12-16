@@ -2,6 +2,7 @@
 
 from datetime import datetime
 from uuid import UUID
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -30,6 +31,7 @@ class CompanyResponse(BaseModel):
     currency_code: str
     default_tax_rate: float
     quote_prefix: str
+    timezone: str = "Asia/Kolkata"
     terms_and_conditions: str | None = None
     logo_path: str | None = None
     created_by: UUID
@@ -98,8 +100,23 @@ class CompanyUpdateRequest(BaseModel):
     currency_code: str | None = Field(default=None, pattern=r"^[A-Za-z]{3}$")
     default_tax_rate: float | None = Field(default=None, ge=0.0, le=100.0)
     quote_prefix: str | None = Field(default=None, min_length=1, max_length=16)
+    timezone: str | None = Field(default=None, min_length=1, max_length=100)
     terms_and_conditions: str | None = Field(default=None, max_length=5000)
     logo_path: str | None = Field(default=None, max_length=512)
+
+    @field_validator("timezone")
+    @classmethod
+    def validate_timezone(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Timezone cannot be blank.")
+        try:
+            ZoneInfo(cleaned)
+        except ZoneInfoNotFoundError as exc:
+            raise ValueError(f"Unknown IANA timezone: {cleaned}") from exc
+        return cleaned
 
     @field_validator("name", "quote_prefix")
     @classmethod

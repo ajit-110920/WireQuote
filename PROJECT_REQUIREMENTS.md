@@ -27,7 +27,7 @@ WireQuote serves multiple independent electrical contracting companies (tenants)
 4. **AI-Assisted Quotation Generation**
    - Transform contractor project notes, scope descriptions, or uploaded specifications into structured line-item quotations using company-specific items and historical rates.
 5. **Quotation Review, Export & Versioning**
-   - Review/edit AI-generated drafts, apply calculations/taxes/margins, and export branded **PDF** (WeasyPrint) and **Word `.docx`** (`python-docx`) documents.
+   - Review/edit AI-generated drafts, apply calculations/taxes/margins, and export branded **PDF** (`ReportLab`) and **Word `.docx`** (`python-docx`) documents.
 
 ## 4. Non-Functional & Engineering Requirements
 
@@ -40,6 +40,8 @@ WireQuote serves multiple independent electrical contracting companies (tenants)
 
 ## 5. Phased Delivery Plan
 
-- **Phase 1 — Foundation (Current):** Repository structure, Git initialization, `.gitignore` & `.env.example`, React/TypeScript/Vite/Tailwind setup, FastAPI backend with `backend/.venv`, `/api/v1/health` endpoint, frontend-to-backend health verification, documentation, and initial test suites.
-- **Future Phases (Pending Approval):** Supabase PostgreSQL schema & RLS policies, Supabase Auth integration, company onboarding & branding, catalogs/rates/customers, AI quotation engine, WeasyPrint & `python-docx` document generation.
+- **Phase 1 — Foundation (Completed):** Repository structure, Git initialization, `.gitignore` & `.env.example`, React/TypeScript/Vite/Tailwind setup, FastAPI backend with `backend/.venv`, `/api/v1/health` endpoint, frontend-to-backend health verification, documentation, and initial test suites.
+- **Phase 2 — Multi-Tenant Auth, Companies, Onboarding & Security (Completed):** Supabase Auth (PKCE), PostgreSQL schema & RLS (`0001`–`0003`), company onboarding, private logo storage, RBAC, and live multi-tenant isolation tests.
+- **Phase 3 — Core Quotation & Business Modules (Completed — Live Verified):** Customers (`0004`), Materials Catalogue & confidential costs (`0005`/`0007`), Labour & Services Catalogue (`0006`), Quotation Creation & Calculation Engine (`0008`/`0009`), Document Templates & ReportLab PDF / `python-docx` DOCX generation (`0010`/`0011`), Quotation Lifecycle, Revisions, Requested Advance, Payment/Reversal Ledger, Immutable HMAC-Attested Finalized Snapshots (`quotation-documents`), Multi-Currency Dashboard Metrics, Lifecycle Constraint Alignment, and Frontend Bundle Code-Splitting (`0012`–`0014`).
+- **Phase 4 — AI-Assisted Quotation Extraction & Generation (Pending Approval):** Document parsing and historical-rate-aware AI quotation drafting.
 

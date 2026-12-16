@@ -48,6 +48,7 @@ function makeCompany(
     currency_code: 'INR',
     default_tax_rate: 18,
     quote_prefix: 'WQ-',
+    timezone: 'Asia/Kolkata',
     terms_and_conditions: 'Net 14 days',
     logo_path: null,
     created_by: USER_ID,
@@ -295,7 +296,7 @@ describe('Milestone 3.1 CustomersPage workflows & RBAC', () => {
 
     // Initial list + pagination check (11 items across 2 pages)
     expect(
-      await screen.findByRole('heading', { name: 'Customers' }),
+      await screen.findByRole('heading', { name: 'Customers' }, { timeout: 5000 }),
     ).toBeInTheDocument()
     expect(await screen.findByText('Client 01')).toBeInTheDocument()
     expect(screen.getByText('Page 1 of 2')).toBeInTheDocument()

@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { DashboardLayout } from '@/components/layout/DashboardLayout'
 import { Alert } from '@/components/ui/Alert'
@@ -5,6 +6,17 @@ import { Button } from '@/components/ui/Button'
 import { Card } from '@/components/ui/Card'
 import { useAuth } from '@/context/auth-context'
 import { useTenant } from '@/context/tenant-context'
+import { fetchQuotationDashboardMetrics } from '@/lib/api'
+import type { QuotationDashboardMetricsResponse } from '@/types/quotation'
+
+function formatDashMoney(amount: string, currencyCode: string): string {
+  const num = Number(amount)
+  if (!Number.isFinite(num)) return `${currencyCode} ${amount}`
+  return `${currencyCode} ${num.toLocaleString('en-IN', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`
+}
 
 const WORKSPACE_MODULES = [
   {
@@ -42,8 +54,9 @@ const WORKSPACE_MODULES = [
 ]
 
 export function DashboardPage() {
-  const { user, backendAuth } = useAuth()
+  const { user, backendAuth, session } = useAuth()
   const {
+    activeCompanyId,
     activeCompany,
     activeMembership,
     activeRole,
@@ -54,8 +67,38 @@ export function DashboardPage() {
     refreshCompany,
   } = useTenant()
 
+  const accessToken = session?.access_token ?? null
   const companyName =
     activeCompany?.name ?? activeMembership?.company?.name ?? 'Your Company'
+
+  const [metrics, setMetrics] =
+    useState<QuotationDashboardMetricsResponse | null>(null)
+  const [metricsLoadedKey, setMetricsLoadedKey] = useState('')
+  const metricsKey =
+    accessToken && activeCompanyId ? `${activeCompanyId}:${accessToken.slice(-8)}` : ''
+  const metricsLoading = Boolean(metricsKey) && metricsLoadedKey !== metricsKey
+
+  useEffect(() => {
+    if (!accessToken || !activeCompanyId || !metricsKey) return
+    const controller = new AbortController()
+    fetchQuotationDashboardMetrics(accessToken, activeCompanyId, controller.signal)
+      .then((res) => {
+        if (!controller.signal.aborted) {
+          setMetrics(res)
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setMetrics(null)
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setMetricsLoadedKey(metricsKey)
+        }
+      })
+    return () => controller.abort()
+  }, [accessToken, activeCompanyId, metricsKey])
 
   return (
     <DashboardLayout>
@@ -208,6 +251,175 @@ export function DashboardPage() {
             ))}
           </div>
         </section>
+
+        {metricsLoading && !metrics && (
+          <Card className="p-5">
+            <p role="status" className="text-xs text-slate-600">
+              Loading live quotation metrics...
+            </p>
+          </Card>
+        )}
+
+        {metrics && (
+          <section className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-base font-semibold text-slate-900">
+                  Quotation Pipeline &amp; Collections Overview
+                </h2>
+                <p className="text-xs text-slate-600">
+                  Authoritative company metrics as of {metrics.business_date} (superseded and archived quotations excluded from active totals).
+                </p>
+              </div>
+              {metrics.counts.acceptance_rate_pct !== null &&
+                metrics.counts.acceptance_rate_pct !== undefined && (
+                  <span className="inline-flex rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-900">
+                    Acceptance Rate: {metrics.counts.acceptance_rate_pct}%
+                  </span>
+                )}
+            </div>
+
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+              {[
+                { label: 'Active Quotes', value: metrics.counts.total_quotations },
+                { label: 'Drafts', value: metrics.counts.draft_count },
+                { label: 'Sent', value: metrics.counts.sent_count },
+                { label: 'Accepted', value: metrics.counts.accepted_count },
+                { label: 'Rejected / Expired', value: metrics.counts.rejected_count + metrics.counts.expired_count },
+                { label: 'Past Validity (Sent)', value: metrics.counts.overdue_sent_count },
+              ].map((stat) => (
+                <Card key={stat.label} className="p-3.5">
+                  <div className="text-[11px] text-slate-500">{stat.label}</div>
+                  <div className="text-xl font-bold text-slate-900 mt-1">
+                    {stat.value}
+                  </div>
+                </Card>
+              ))}
+            </div>
+
+            {metrics.currency_metrics.length > 0 && (
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                {metrics.currency_metrics.map((cm) => (
+                  <Card key={cm.currency_code} className="p-4 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <h3 className="text-sm font-semibold text-slate-900">
+                        {cm.currency_code} Financial Summary
+                      </h3>
+                      <span className="text-[11px] text-slate-500">
+                        {cm.quoted_count} quoted • {cm.accepted_count} accepted
+                      </span>
+                    </div>
+                    <dl className="grid grid-cols-2 gap-3 text-xs">
+                      <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5">
+                        <dt className="text-slate-500">Quoted Value (Sent + Outcomes)</dt>
+                        <dd className="font-semibold text-slate-900 mt-0.5">
+                          {formatDashMoney(cm.quoted_value, cm.currency_code)}
+                        </dd>
+                      </div>
+                      <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-2.5">
+                        <dt className="text-emerald-800">
+                          Accepted Quotation Value (Not Realized Revenue)
+                        </dt>
+                        <dd className="font-semibold text-emerald-950 mt-0.5">
+                          {formatDashMoney(cm.accepted_value, cm.currency_code)}
+                        </dd>
+                      </div>
+                      <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5">
+                        <dt className="text-slate-500">Total Payments Received</dt>
+                        <dd className="font-semibold text-slate-900 mt-0.5">
+                          {formatDashMoney(cm.total_received, cm.currency_code)}
+                        </dd>
+                      </div>
+                      <div className="rounded-lg border border-amber-200 bg-amber-50 p-2.5">
+                        <dt className="text-amber-900">Outstanding Balance</dt>
+                        <dd className="font-semibold text-amber-950 mt-0.5">
+                          {formatDashMoney(cm.outstanding_balance, cm.currency_code)}
+                        </dd>
+                      </div>
+                    </dl>
+                  </Card>
+                ))}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+              <Card className="p-4 space-y-3">
+                <h3 className="text-sm font-semibold text-slate-900">
+                  Recent Quotations
+                </h3>
+                {metrics.recent_quotations.length === 0 ? (
+                  <p className="text-xs text-slate-500">No quotations created yet.</p>
+                ) : (
+                  <div className="divide-y divide-slate-100 text-xs">
+                    {metrics.recent_quotations.map((q) => (
+                      <div key={q.id} className="py-2 flex items-center justify-between gap-2">
+                        <div>
+                          <Link
+                            to={`/quotations/${q.id}`}
+                            className="font-mono font-semibold text-amber-800 hover:underline"
+                          >
+                            {q.quotation_number}
+                          </Link>
+                          <div className="text-slate-700">
+                            {q.title} • {q.customer_name}
+                          </div>
+                        </div>
+                        <div className="text-right">
+                          <div className="font-semibold text-slate-900">
+                            {formatDashMoney(q.grand_total, q.currency_code)}
+                          </div>
+                          <div className="capitalize text-slate-500">{q.status}</div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </Card>
+
+              <Card className="p-4 space-y-3">
+                <h3 className="text-sm font-semibold text-slate-900">
+                  Monthly Quotation Trend &amp; Activity
+                </h3>
+                {metrics.monthly_trends.length === 0 ? (
+                  <p className="text-xs text-slate-500">
+                    Monthly quotation trend data will populate as quotes are created.
+                  </p>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="min-w-full text-xs">
+                      <thead>
+                        <tr className="border-b border-slate-200 text-left text-slate-500">
+                          <th className="py-1.5 pr-3">Month</th>
+                          <th className="py-1.5 pr-3">Currency</th>
+                          <th className="py-1.5 pr-3 text-right">Quotes</th>
+                          <th className="py-1.5 pr-3 text-right">Quoted</th>
+                          <th className="py-1.5 text-right">Accepted</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {metrics.monthly_trends.map((m) => (
+                          <tr key={`${m.month}-${m.currency_code}`}>
+                            <td className="py-1.5 pr-3 font-medium">{m.month}</td>
+                            <td className="py-1.5 pr-3">{m.currency_code}</td>
+                            <td className="py-1.5 pr-3 text-right">
+                              {m.quotation_count} ({m.accepted_count} acc.)
+                            </td>
+                            <td className="py-1.5 pr-3 text-right">
+                              {formatDashMoney(m.quoted_value, m.currency_code)}
+                            </td>
+                            <td className="py-1.5 text-right font-medium text-emerald-800">
+                              {formatDashMoney(m.accepted_value, m.currency_code)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </Card>
+            </div>
+          </section>
+        )}
       </div>
     </DashboardLayout>
   )

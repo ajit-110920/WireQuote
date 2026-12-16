@@ -13,21 +13,33 @@ import type {
 } from '@/types/customer'
 import type { HealthStatus } from '@/types/health'
 import type {
+  QuotationActivityListResponse,
+  QuotationDashboardMetricsResponse,
   QuotationDetailResponse,
   QuotationDraftSavePayload,
+  QuotationDuplicatePayload,
+  QuotationFinalizePayload,
   QuotationListParams,
   QuotationListResponse,
   QuotationNumberConfigResponse,
   QuotationNumberConfigUpdatePayload,
+  QuotationPaymentMutationResponse,
+  QuotationPaymentsListResponse,
   QuotationPreviewPayload,
   QuotationPreviewResponse,
+  QuotationRevisionCreatePayload,
+  QuotationRevisionsListResponse,
   QuotationSummaryResponse,
+  QuotationTransitionPayload,
+  RecordPaymentPayload,
+  ReversePaymentPayload,
 } from '@/types/quotation'
 import type {
   QuotationDocumentPreviewResponse,
   QuotationDocumentTemplateCreatePayload,
   QuotationDocumentTemplateResponse,
   QuotationDocumentTemplateUpdatePayload,
+  QuotationSnapshotSummaryResponse,
   QuotationTemplateListResponse,
 } from '@/types/quotationDocument'
 import type {
@@ -1078,6 +1090,10 @@ export async function fetchQuotations(
   if (params.search?.trim()) query.set('search', params.search.trim())
   if (params.status) query.set('status', params.status)
   if (params.quote_status) query.set('quote_status', params.quote_status)
+  if (params.customer_id) query.set('customer_id', params.customer_id)
+  if (params.date_from) query.set('date_from', params.date_from)
+  if (params.date_to) query.set('date_to', params.date_to)
+  if (params.revision_scope) query.set('revision_scope', params.revision_scope)
   if (params.sort_by) query.set('sort_by', params.sort_by)
   if (params.sort_dir) query.set('sort_dir', params.sort_dir)
 
@@ -1317,5 +1333,250 @@ export async function downloadQuotationDocx(
     companyId,
     `${safeBase}.docx`,
     'Failed to download quotation Word document',
+  )
+}
+
+export async function fetchQuotationDashboardMetrics(
+  accessToken: string,
+  companyId: string,
+  signal?: AbortSignal,
+): Promise<QuotationDashboardMetricsResponse> {
+  return requestJson<QuotationDashboardMetricsResponse>('/api/v1/quotations/dashboard-metrics', {
+    method: 'GET',
+    accessToken,
+    companyId,
+    fallbackError: 'Failed to load dashboard metrics',
+    signal,
+  })
+}
+
+export async function finalizeQuotation(
+  accessToken: string,
+  companyId: string,
+  quotationId: string,
+  payload: QuotationFinalizePayload,
+): Promise<QuotationDetailResponse> {
+  return requestJson<QuotationDetailResponse>(
+    `/api/v1/quotations/${encodeURIComponent(quotationId)}/finalize`,
+    {
+      method: 'POST',
+      accessToken,
+      companyId,
+      body: payload,
+      fallbackError: 'Failed to finalize quotation',
+    },
+  )
+}
+
+export async function transitionQuotationStatus(
+  accessToken: string,
+  companyId: string,
+  quotationId: string,
+  payload: QuotationTransitionPayload,
+): Promise<QuotationDetailResponse> {
+  return requestJson<QuotationDetailResponse>(
+    `/api/v1/quotations/${encodeURIComponent(quotationId)}/transition`,
+    {
+      method: 'POST',
+      accessToken,
+      companyId,
+      body: payload,
+      fallbackError: 'Failed to update quotation status',
+    },
+  )
+}
+
+export async function fetchQuotationRevisions(
+  accessToken: string,
+  companyId: string,
+  quotationId: string,
+  signal?: AbortSignal,
+): Promise<QuotationRevisionsListResponse> {
+  return requestJson<QuotationRevisionsListResponse>(
+    `/api/v1/quotations/${encodeURIComponent(quotationId)}/revisions`,
+    {
+      method: 'GET',
+      accessToken,
+      companyId,
+      fallbackError: 'Failed to load quotation revisions',
+      signal,
+    },
+  )
+}
+
+export async function createQuotationRevision(
+  accessToken: string,
+  companyId: string,
+  quotationId: string,
+  payload: QuotationRevisionCreatePayload,
+): Promise<QuotationDetailResponse> {
+  return requestJson<QuotationDetailResponse>(
+    `/api/v1/quotations/${encodeURIComponent(quotationId)}/revisions`,
+    {
+      method: 'POST',
+      accessToken,
+      companyId,
+      body: payload,
+      fallbackError: 'Failed to create quotation revision',
+    },
+  )
+}
+
+export async function duplicateQuotation(
+  accessToken: string,
+  companyId: string,
+  quotationId: string,
+  payload: QuotationDuplicatePayload,
+): Promise<QuotationDetailResponse> {
+  return requestJson<QuotationDetailResponse>(
+    `/api/v1/quotations/${encodeURIComponent(quotationId)}/duplicate`,
+    {
+      method: 'POST',
+      accessToken,
+      companyId,
+      body: payload,
+      fallbackError: 'Failed to duplicate quotation',
+    },
+  )
+}
+
+export async function fetchQuotationPayments(
+  accessToken: string,
+  companyId: string,
+  quotationId: string,
+  signal?: AbortSignal,
+): Promise<QuotationPaymentsListResponse> {
+  return requestJson<QuotationPaymentsListResponse>(
+    `/api/v1/quotations/${encodeURIComponent(quotationId)}/payments`,
+    {
+      method: 'GET',
+      accessToken,
+      companyId,
+      fallbackError: 'Failed to load quotation payments',
+      signal,
+    },
+  )
+}
+
+export async function recordQuotationPayment(
+  accessToken: string,
+  companyId: string,
+  quotationId: string,
+  payload: RecordPaymentPayload,
+): Promise<QuotationPaymentMutationResponse> {
+  return requestJson<QuotationPaymentMutationResponse>(
+    `/api/v1/quotations/${encodeURIComponent(quotationId)}/payments`,
+    {
+      method: 'POST',
+      accessToken,
+      companyId,
+      body: payload,
+      fallbackError: 'Failed to record payment',
+    },
+  )
+}
+
+export async function reverseQuotationPayment(
+  accessToken: string,
+  companyId: string,
+  quotationId: string,
+  paymentId: string,
+  payload: ReversePaymentPayload,
+): Promise<QuotationPaymentMutationResponse> {
+  return requestJson<QuotationPaymentMutationResponse>(
+    `/api/v1/quotations/${encodeURIComponent(quotationId)}/payments/${encodeURIComponent(paymentId)}/reverse`,
+    {
+      method: 'POST',
+      accessToken,
+      companyId,
+      body: payload,
+      fallbackError: 'Failed to reverse payment',
+    },
+  )
+}
+
+export async function fetchQuotationActivity(
+  accessToken: string,
+  companyId: string,
+  quotationId: string,
+  signal?: AbortSignal,
+): Promise<QuotationActivityListResponse> {
+  return requestJson<QuotationActivityListResponse>(
+    `/api/v1/quotations/${encodeURIComponent(quotationId)}/activity`,
+    {
+      method: 'GET',
+      accessToken,
+      companyId,
+      fallbackError: 'Failed to load quotation activity history',
+      signal,
+    },
+  )
+}
+
+export async function fetchQuotationSnapshot(
+  accessToken: string,
+  companyId: string,
+  quotationId: string,
+  signal?: AbortSignal,
+): Promise<QuotationSnapshotSummaryResponse> {
+  return requestJson<QuotationSnapshotSummaryResponse>(
+    `/api/v1/quotations/${encodeURIComponent(quotationId)}/snapshot`,
+    {
+      method: 'GET',
+      accessToken,
+      companyId,
+      fallbackError: 'Failed to load finalized snapshot metadata',
+      signal,
+    },
+  )
+}
+
+export async function fetchQuotationBalanceStatementPreview(
+  accessToken: string,
+  companyId: string,
+  quotationId: string,
+  signal?: AbortSignal,
+): Promise<QuotationDocumentPreviewResponse> {
+  return requestJson<QuotationDocumentPreviewResponse>(
+    `/api/v1/quotations/${encodeURIComponent(quotationId)}/documents/balance-summary/preview`,
+    {
+      method: 'GET',
+      accessToken,
+      companyId,
+      fallbackError: 'Failed to load balance statement preview',
+      signal,
+    },
+  )
+}
+
+export async function downloadQuotationBalanceStatementPdf(
+  accessToken: string,
+  companyId: string,
+  quotationId: string,
+  quotationNumber: string,
+): Promise<void> {
+  const safeBase = quotationNumber.replace(/[^A-Za-z0-9._-]+/g, '-') || 'quotation'
+  return downloadAuthenticatedBlob(
+    `/api/v1/quotations/${encodeURIComponent(quotationId)}/documents/balance-summary/pdf`,
+    accessToken,
+    companyId,
+    `${safeBase}-balance-statement.pdf`,
+    'Failed to download balance statement PDF',
+  )
+}
+
+export async function downloadQuotationBalanceStatementDocx(
+  accessToken: string,
+  companyId: string,
+  quotationId: string,
+  quotationNumber: string,
+): Promise<void> {
+  const safeBase = quotationNumber.replace(/[^A-Za-z0-9._-]+/g, '-') || 'quotation'
+  return downloadAuthenticatedBlob(
+    `/api/v1/quotations/${encodeURIComponent(quotationId)}/documents/balance-summary/docx`,
+    accessToken,
+    companyId,
+    `${safeBase}-balance-statement.docx`,
+    'Failed to download balance statement Word document',
   )
 }

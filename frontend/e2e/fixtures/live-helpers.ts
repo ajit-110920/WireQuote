@@ -66,6 +66,11 @@ export async function signInViaUI(
   await expect(page).toHaveURL(/\/(dashboard|onboarding)/, { timeout: 20_000 })
 }
 
+const cachedLiveSessions = new Map<
+  string,
+  { access_token: string; refresh_token: string; expiresAtMs: number }
+>()
+
 export async function createAuthenticatedTestClient(
   config: LiveE2EConfig,
 ): Promise<SupabaseClient> {
@@ -76,13 +81,34 @@ export async function createAuthenticatedTestClient(
     },
   })
 
+  const cacheKey = `${config.supabaseUrl}::${config.email.trim().toLowerCase()}`
+  const existing = cachedLiveSessions.get(cacheKey)
+  if (existing && existing.expiresAtMs > Date.now() + 120_000) {
+    const { error } = await client.auth.setSession({
+      access_token: existing.access_token,
+      refresh_token: existing.refresh_token,
+    })
+    if (!error) {
+      return client
+    }
+    cachedLiveSessions.delete(cacheKey)
+  }
+
   let lastError: string | null = null
   for (let attempt = 1; attempt <= 3; attempt += 1) {
     try {
-      const { error } = await client.auth.signInWithPassword({
+      const { data, error } = await client.auth.signInWithPassword({
         email: config.email,
         password: config.password,
       })
+      if (!error && data.session) {
+        cachedLiveSessions.set(cacheKey, {
+          access_token: data.session.access_token,
+          refresh_token: data.session.refresh_token,
+          expiresAtMs: (data.session.expires_at ?? Math.floor(Date.now() / 1000) + 3600) * 1000,
+        })
+        return client
+      }
       if (!error) {
         return client
       }

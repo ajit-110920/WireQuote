@@ -109,6 +109,7 @@ class QuotationDocumentTemplateResponse(BaseModel):
     show_signature_block: bool
     show_page_numbers: bool
     show_draft_watermark: bool
+    show_advance_balance: bool = True
     default_payment_terms: str | None = None
     default_terms_and_conditions: str | None = None
     default_customer_notes: str | None = None
@@ -166,6 +167,7 @@ class QuotationDocumentTemplateCreateRequest(BaseModel):
     show_signature_block: bool = True
     show_page_numbers: bool = True
     show_draft_watermark: bool = True
+    show_advance_balance: bool = True
     default_payment_terms: str | None = Field(default=None, max_length=2000)
     default_terms_and_conditions: str | None = Field(default=None, max_length=5000)
     default_customer_notes: str | None = Field(default=None, max_length=5000)
@@ -274,6 +276,7 @@ class QuotationDocumentTemplateUpdateRequest(BaseModel):
     show_signature_block: bool | None = None
     show_page_numbers: bool | None = None
     show_draft_watermark: bool | None = None
+    show_advance_balance: bool | None = None
     default_payment_terms: str | None = Field(default=None, max_length=2000)
     default_terms_and_conditions: str | None = Field(default=None, max_length=5000)
     default_customer_notes: str | None = Field(default=None, max_length=5000)
@@ -427,6 +430,34 @@ class DocumentLineItem(BaseModel):
     line_total: Decimal
 
 
+class DocumentPaymentSummaryItem(BaseModel):
+    """Customer-safe payment receipt summary entry (no confidential internal notes)."""
+
+    entry_type: str
+    payment_date: date
+    payment_category: str
+    payment_method: str
+    amount: Decimal
+    reversed_payment_id: UUID | None = None
+
+
+class QuotationSnapshotSummaryResponse(BaseModel):
+    """Metadata and SHA-256 verification hashes for an immutable finalized quotation snapshot."""
+
+    id: UUID
+    quotation_id: UUID
+    quotation_version: int
+    revision_number: int
+    quotation_number: str
+    document_generator_version: str
+    pdf_sha256: str
+    pdf_size_bytes: int
+    docx_sha256: str
+    docx_size_bytes: int
+    finalized_at: datetime
+    finalized_by: UUID
+
+
 class QuotationDocumentData(BaseModel):
     """Validated shared document data consumed identically by PDF, DOCX & Preview."""
 
@@ -436,6 +467,9 @@ class QuotationDocumentData(BaseModel):
     status: str
     is_active: bool
     is_draft: bool
+    is_finalized: bool = False
+    finalized_at: datetime | None = None
+    document_mode: Literal["draft_live", "finalized_snapshot", "balance_statement"] = "draft_live"
     version: int
     revision_number: int
     title: str
@@ -461,6 +495,12 @@ class QuotationDocumentData(BaseModel):
     sgst_amount: Decimal
     igst_amount: Decimal
     grand_total: Decimal
+    requested_advance_type: str = "none"
+    requested_advance_value: Decimal = Decimal("0.00")
+    requested_advance_amount: Decimal = Decimal("0.00")
+    total_received: Decimal = Decimal("0.00")
+    outstanding_balance: Decimal = Decimal("0.00")
+    payments: list[DocumentPaymentSummaryItem] = Field(default_factory=list)
     amount_in_words: str
     payment_terms: str | None = None
     terms_and_conditions: str | None = None

@@ -18,6 +18,7 @@ export interface CompanyResponse {
   currency_code: string
   default_tax_rate: number
   quote_prefix: string
+  timezone: string
   terms_and_conditions: string | null
   logo_path: string | null
   created_by: string
@@ -67,6 +68,7 @@ export interface CompanyUpdatePayload {
   currency_code?: string
   default_tax_rate?: number
   quote_prefix?: string
+  timezone?: string
   terms_and_conditions?: string | null
   logo_path?: string | null
 }

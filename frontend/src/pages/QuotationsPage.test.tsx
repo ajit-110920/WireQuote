@@ -51,6 +51,7 @@ function makeCompany(
     currency_code: 'INR',
     default_tax_rate: defaultTaxRate,
     quote_prefix: 'WQ-',
+    timezone: 'Asia/Kolkata',
     terms_and_conditions: '50% advance with PO.',
     logo_path: null,
     created_by: USER_ID,
@@ -311,6 +312,13 @@ describe('Milestone 3.4 QuotationsPage & Builder workflows', () => {
                   sgst_amount: '0.00',
                   igst_amount: '0.00',
                   grand_total: '118.00',
+                  requested_advance_type: 'none',
+                  requested_advance_value: '0.00',
+                  requested_advance_amount: '0.00',
+                  total_received: '0.00',
+                  outstanding_balance: '118.00',
+                  is_finalized: false,
+                  is_latest_revision: true,
                   payment_terms: null,
                   terms_and_conditions: null,
                   customer_notes: null,
@@ -385,6 +393,13 @@ describe('Milestone 3.4 QuotationsPage & Builder workflows', () => {
             sgst_amount: '112.50',
             igst_amount: '0.00',
             grand_total: '1475.00',
+            requested_advance_type: 'none',
+            requested_advance_value: '0.00',
+            requested_advance_amount: '0.00',
+            total_received: '0.00',
+            outstanding_balance: '1475.00',
+            is_finalized: false,
+            is_latest_revision: true,
             payment_terms: body.payment_terms ?? null,
             terms_and_conditions: body.terms_and_conditions ?? null,
             customer_notes: body.customer_notes ?? null,
@@ -412,6 +427,46 @@ describe('Milestone 3.4 QuotationsPage & Builder workflows', () => {
           }
           storedQuotes.push(detail)
           return makeJsonResponse(detail, 201)
+        }
+        if (url.pathname.endsWith('/revisions') && method === 'GET') {
+          return makeJsonResponse({
+            root_quotation_id: 'ffffffff-0000-0000-0000-000000000001',
+            items: [],
+          })
+        }
+        if (url.pathname.endsWith('/payments') && method === 'GET') {
+          return makeJsonResponse({
+            quotation_id: 'ffffffff-0000-0000-0000-000000000001',
+            grand_total: '1475.00',
+            requested_advance_amount: '0.00',
+            total_received: '0.00',
+            outstanding_balance: '1475.00',
+            items: [],
+          })
+        }
+        if (url.pathname.endsWith('/activity') && method === 'GET') {
+          return makeJsonResponse({ items: [], total: 0 })
+        }
+        if (url.pathname === '/api/v1/quotations/dashboard-metrics' && method === 'GET') {
+          return makeJsonResponse({
+            business_date: '2026-12-15',
+            counts: {
+              total_quotations: storedQuotes.length,
+              draft_count: storedQuotes.length,
+              sent_count: 0,
+              accepted_count: 0,
+              rejected_count: 0,
+              expired_count: 0,
+              overdue_sent_count: 0,
+              superseded_count: 0,
+              archived_count: 0,
+              acceptance_rate_pct: null,
+            },
+            currency_metrics: [],
+            monthly_trends: [],
+            recent_quotations: [],
+            recent_activity: [],
+          })
         }
         if (url.pathname.startsWith('/api/v1/quotations/') && method === 'GET') {
           const found = storedQuotes.find((q) => q.company_id === companyHeader)
@@ -445,15 +500,22 @@ describe('Milestone 3.4 QuotationsPage & Builder workflows', () => {
       </MemoryRouter>,
     )
 
-    await waitFor(() => {
-      expect(screen.getByText(/Quotations — Apex Electricals/i)).toBeInTheDocument()
-    })
+    await waitFor(
+      () => {
+        expect(screen.getByText(/Quotations — Apex Electricals/i)).toBeInTheDocument()
+      },
+      { timeout: 5000 },
+    )
 
     // Navigate to New Quotation Builder
     fireEvent.click(screen.getByRole('button', { name: 'New Quotation' }))
-    await waitFor(() => {
-      expect(screen.getByRole('heading', { name: 'Quotation Builder' })).toBeInTheDocument()
-    })
+    await waitFor(
+      () => {
+        expect(screen.getByRole('heading', { name: 'Quotation Builder' })).toBeInTheDocument()
+      },
+      { timeout: 5000 },
+    )
+    expect(await screen.findByText(/Metro Builders/i)).toBeInTheDocument()
 
     // Select customer, add section, add material, add service, add custom item (receives 12% company default)
     fireEvent.change(screen.getByLabelText('Select customer'), {

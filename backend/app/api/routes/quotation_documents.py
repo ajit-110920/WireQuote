@@ -24,8 +24,10 @@ from app.schemas.quotation_document import (
 )
 from app.services.quotation_document_data import (
     build_document_preview_response,
+    prepare_quotation_balance_statement,
     prepare_quotation_document,
     safe_document_filename,
+    sha256_hex,
 )
 from app.services.quotation_docx import render_quotation_docx
 from app.services.quotation_pdf import render_quotation_pdf
@@ -231,6 +233,77 @@ async def preview_quotation_document(
     return build_document_preview_response(doc_data, assets)
 
 
+MAX_FINALIZED_ARTIFACT_BYTES = 25 * 1024 * 1024
+
+
+async def _try_load_finalized_artifact(
+    *,
+    supabase: SupabaseRestClient,
+    company_id: UUID,
+    quotation_id: UUID,
+    access_token: str,
+    requested_template_id: UUID | None,
+    artifact_kind: str,
+) -> tuple[bytes, str] | None:
+    """Return verified immutable bytes & filename when a finalized snapshot exists."""
+    quotation_row = await supabase.get_quotation_detail(
+        company_id=company_id,
+        quotation_id=quotation_id,
+        access_token=access_token,
+        include_internal_notes=False,
+    )
+    if not quotation_row:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Quotation not found in the active company.",
+        )
+
+    if not quotation_row.get("is_finalized"):
+        return None
+
+    if requested_template_id is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Issued quotations are immutable and cannot switch templates; create a revision instead.",
+        )
+
+    snapshot_row = await supabase.get_quotation_document_snapshot(
+        company_id=company_id,
+        quotation_id=quotation_id,
+        access_token=access_token,
+    )
+    if not snapshot_row:
+        return None
+
+    path_key = "pdf_storage_path" if artifact_kind == "pdf" else "docx_storage_path"
+    hash_key = "pdf_sha256" if artifact_kind == "pdf" else "docx_sha256"
+    storage_path = snapshot_row.get(path_key)
+    expected_sha256 = str(snapshot_row.get(hash_key) or "").lower()
+    if not storage_path or not expected_sha256:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Finalized quotation snapshot metadata is incomplete.",
+        )
+
+    artifact_bytes = await supabase.download_storage_object(
+        str(storage_path),
+        access_token,
+        bucket="quotation-documents",
+        max_bytes=MAX_FINALIZED_ARTIFACT_BYTES,
+    )
+    if sha256_hex(artifact_bytes) != expected_sha256:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Finalized quotation document failed integrity verification.",
+        )
+
+    filename = safe_document_filename(
+        str(snapshot_row.get("quotation_number") or quotation_row.get("quotation_number") or "quotation"),
+        artifact_kind,
+    )
+    return artifact_bytes, filename
+
+
 @router.get("/quotations/{quotation_id}/documents/pdf")
 async def download_quotation_pdf(
     quotation_id: UUID,
@@ -238,7 +311,27 @@ async def download_quotation_pdf(
     tenant: TenantContext = Depends(get_tenant_context),
     supabase: SupabaseRestClient = Depends(get_supabase_rest_client),
 ) -> Response:
-    """Render and stream an A4/Letter branded PDF quotation from persisted authoritative totals."""
+    """Stream exact frozen PDF for finalized quotations, or render on demand for drafts."""
+    frozen = await _try_load_finalized_artifact(
+        supabase=supabase,
+        company_id=tenant.company_id,
+        quotation_id=quotation_id,
+        access_token=tenant.user.access_token,
+        requested_template_id=template_id,
+        artifact_kind="pdf",
+    )
+    if frozen is not None:
+        pdf_bytes, filename = frozen
+        return Response(
+            content=pdf_bytes,
+            media_type="application/pdf",
+            headers={
+                "Content-Disposition": f'attachment; filename="{filename}"',
+                "Cache-Control": "no-store",
+                "X-Document-Snapshot": "immutable",
+            },
+        )
+
     doc_data, assets = await prepare_quotation_document(
         supabase=supabase,
         company_id=tenant.company_id,
@@ -273,7 +366,27 @@ async def download_quotation_docx(
     tenant: TenantContext = Depends(get_tenant_context),
     supabase: SupabaseRestClient = Depends(get_supabase_rest_client),
 ) -> Response:
-    """Render and stream an editable Microsoft Word (.docx) quotation from persisted totals."""
+    """Stream exact frozen DOCX for finalized quotations, or render on demand for drafts."""
+    frozen = await _try_load_finalized_artifact(
+        supabase=supabase,
+        company_id=tenant.company_id,
+        quotation_id=quotation_id,
+        access_token=tenant.user.access_token,
+        requested_template_id=template_id,
+        artifact_kind="docx",
+    )
+    if frozen is not None:
+        docx_bytes, filename = frozen
+        return Response(
+            content=docx_bytes,
+            media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            headers={
+                "Content-Disposition": f'attachment; filename="{filename}"',
+                "Cache-Control": "no-store",
+                "X-Document-Snapshot": "immutable",
+            },
+        )
+
     doc_data, assets = await prepare_quotation_document(
         supabase=supabase,
         company_id=tenant.company_id,
@@ -291,6 +404,91 @@ async def download_quotation_docx(
         ) from exc
 
     filename = safe_document_filename(doc_data.quotation_number, "docx")
+    return Response(
+        content=docx_bytes,
+        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+@router.get(
+    "/quotations/{quotation_id}/documents/balance-summary/preview",
+    response_model=QuotationDocumentPreviewResponse,
+)
+async def preview_quotation_balance_statement(
+    quotation_id: UUID,
+    tenant: TenantContext = Depends(get_tenant_context),
+    supabase: SupabaseRestClient = Depends(get_supabase_rest_client),
+) -> QuotationDocumentPreviewResponse:
+    """Return structured Current Balance & Payment Statement preview (notes excluded)."""
+    doc_data, assets = await prepare_quotation_balance_statement(
+        supabase=supabase,
+        company_id=tenant.company_id,
+        quotation_id=quotation_id,
+        access_token=tenant.user.access_token,
+    )
+    return build_document_preview_response(doc_data, assets)
+
+
+@router.get("/quotations/{quotation_id}/documents/balance-summary/pdf")
+async def download_quotation_balance_statement_pdf(
+    quotation_id: UUID,
+    tenant: TenantContext = Depends(get_tenant_context),
+    supabase: SupabaseRestClient = Depends(get_supabase_rest_client),
+) -> Response:
+    """Render and stream a Current Balance & Payment Statement PDF without mutating the issued document."""
+    doc_data, assets = await prepare_quotation_balance_statement(
+        supabase=supabase,
+        company_id=tenant.company_id,
+        quotation_id=quotation_id,
+        access_token=tenant.user.access_token,
+    )
+    try:
+        async with _RENDER_SEMAPHORE:
+            pdf_bytes = await anyio.to_thread.run_sync(render_quotation_pdf, doc_data, assets)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Unable to generate balance statement PDF.",
+        ) from exc
+
+    filename = safe_document_filename(f"{doc_data.quotation_number}-balance-statement", "pdf")
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+@router.get("/quotations/{quotation_id}/documents/balance-summary/docx")
+async def download_quotation_balance_statement_docx(
+    quotation_id: UUID,
+    tenant: TenantContext = Depends(get_tenant_context),
+    supabase: SupabaseRestClient = Depends(get_supabase_rest_client),
+) -> Response:
+    """Render and stream a Current Balance & Payment Statement DOCX without mutating the issued document."""
+    doc_data, assets = await prepare_quotation_balance_statement(
+        supabase=supabase,
+        company_id=tenant.company_id,
+        quotation_id=quotation_id,
+        access_token=tenant.user.access_token,
+    )
+    try:
+        async with _RENDER_SEMAPHORE:
+            docx_bytes = await anyio.to_thread.run_sync(render_quotation_docx, doc_data, assets)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Unable to generate balance statement Word document.",
+        ) from exc
+
+    filename = safe_document_filename(f"{doc_data.quotation_number}-balance-statement", "docx")
     return Response(
         content=docx_bytes,
         media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",

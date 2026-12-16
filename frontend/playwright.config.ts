@@ -39,6 +39,11 @@ const backendPython = path.resolve(
   'python.exe',
 )
 
+const e2eBackendPort = process.env.WIREQUOTE_E2E_BACKEND_PORT?.trim() || '8005'
+const e2eFrontendPort = process.env.WIREQUOTE_E2E_FRONTEND_PORT?.trim() || '5175'
+const e2eBackendUrl = `http://127.0.0.1:${e2eBackendPort}`
+const e2eFrontendUrl = `http://127.0.0.1:${e2eFrontendPort}`
+
 export default defineConfig({
   testDir: './e2e',
   globalTimeout: 540_000,
@@ -48,7 +53,7 @@ export default defineConfig({
   workers: 1,
   reporter: [['list']],
   use: {
-    baseURL: 'http://127.0.0.1:5173',
+    baseURL: e2eFrontendUrl,
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
   },
@@ -66,17 +71,25 @@ export default defineConfig({
   ],
   webServer: [
     {
-      command: `"${backendPython}" -m uvicorn app.main:app --host 127.0.0.1 --port 8000`,
+      command: `"${backendPython}" -m uvicorn app.main:app --host 127.0.0.1 --port ${e2eBackendPort}`,
       cwd: path.resolve(import.meta.dirname, '..', 'backend'),
-      url: 'http://127.0.0.1:8000/api/v1/health',
-      reuseExistingServer: true,
+      url: `${e2eBackendUrl}/api/v1/health`,
+      env: {
+        ...process.env,
+        CORS_ORIGINS: `http://127.0.0.1:${e2eFrontendPort},http://localhost:${e2eFrontendPort},http://127.0.0.1:5173,http://localhost:5173`,
+      },
+      reuseExistingServer: false,
       timeout: 60_000,
     },
     {
-      command: 'npm run dev -- --host 127.0.0.1 --port 5173 --strictPort --bypass-lock',
+      command: `npm run dev -- --host 127.0.0.1 --port ${e2eFrontendPort} --strictPort --bypass-lock`,
       cwd: import.meta.dirname,
-      url: 'http://127.0.0.1:5173',
-      reuseExistingServer: true,
+      url: e2eFrontendUrl,
+      env: {
+        ...process.env,
+        VITE_API_BASE_URL: e2eBackendUrl,
+      },
+      reuseExistingServer: false,
       timeout: 60_000,
     },
   ],

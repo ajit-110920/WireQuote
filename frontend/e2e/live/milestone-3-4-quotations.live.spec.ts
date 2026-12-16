@@ -127,17 +127,24 @@ test.describe('Milestone 3.4 Quotations E2E (Live Supabase + FastAPI)', () => {
       // Back to Quotations -> confirm isolated from Secondary company -> archive clean up
       await page.getByRole('button', { name: 'Back to Quotations' }).click()
       await expect(page).toHaveURL(/\/quotations$/)
-      await expect(page.getByText(createdQuoteNumber as string)).toBeVisible()
+      await expect(page.getByRole('heading', { name: /Quotations/i })).toBeVisible({
+        timeout: 15_000,
+      })
+      await expect(
+        page.locator('tr', { hasText: createdQuoteNumber as string }),
+      ).toBeVisible({ timeout: 15_000 })
 
       await page.getByLabel('Switch company').selectOption(secondaryCompanyId as string)
-      await expect(page.getByText(createdQuoteNumber as string)).not.toBeVisible({
+      await expect(
+        page.locator('tr', { hasText: createdQuoteNumber as string }),
+      ).not.toBeVisible({
         timeout: 15_000,
       })
 
       // Switch back and archive to keep primary active list tidy
       await page.getByLabel('Switch company').selectOption(primaryCompanyId as string)
-      await expect(page.getByText(createdQuoteNumber as string)).toBeVisible({ timeout: 15_000 })
       const row = page.locator('tr', { hasText: createdQuoteNumber as string })
+      await expect(row).toBeVisible({ timeout: 15_000 })
       await row.getByRole('button', { name: 'Archive' }).click()
       await page.getByRole('button', { name: 'Confirm Archive' }).click()
       await expect(page.getByText(`Archived quotation ${createdQuoteNumber}.`)).toBeVisible({

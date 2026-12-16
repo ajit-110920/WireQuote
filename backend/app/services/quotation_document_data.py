@@ -1,8 +1,9 @@
 """Shared quotation document data preparation, formatting, and secure asset normalization."""
 
 import base64
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+import hashlib
 from io import BytesIO
 from pathlib import Path
 import re
@@ -17,12 +18,15 @@ from app.schemas.quotation_document import (
     DocumentCompanyInfo,
     DocumentCustomerInfo,
     DocumentLineItem,
+    DocumentPaymentSummaryItem,
     DocumentSectionInfo,
     NormalizedDocumentImage,
     QuotationDocumentData,
     QuotationDocumentPreviewResponse,
     QuotationDocumentTemplateResponse,
 )
+
+DOCUMENT_GENERATOR_VERSION = "3.6.0"
 from app.services.amount_in_words import amount_in_words
 from app.services.supabase_rest import SupabaseRestClient
 
@@ -165,6 +169,59 @@ def format_hidden_column_disclosures(
         else:
             notes.append(f"GST: {item.gst_rate.normalize():f}% extra")
     return notes
+
+
+def resolve_advance_balance_rows(
+    doc: QuotationDocumentData,
+    *,
+    prefer_symbol: bool = True,
+) -> list[tuple[str, str]]:
+    """Build non-fabricated Requested Advance, Total Received & Outstanding Balance rows."""
+    if not doc.template.show_advance_balance and doc.document_mode != "balance_statement":
+        return []
+    rows: list[tuple[str, str]] = []
+    if doc.requested_advance_amount > Decimal("0.00"):
+        if doc.requested_advance_type == "percentage" and doc.requested_advance_value > Decimal("0.00"):
+            lbl = f"Requested Advance ({doc.requested_advance_value.normalize():f}%)"
+        else:
+            lbl = "Requested Advance"
+        rows.append(
+            (
+                lbl,
+                format_currency_value(
+                    doc.requested_advance_amount,
+                    doc.currency_code,
+                    prefer_symbol=prefer_symbol,
+                ),
+            )
+        )
+    if doc.document_mode == "balance_statement" or doc.total_received > Decimal("0.00"):
+        rows.append(
+            (
+                "Total Received",
+                format_currency_value(
+                    doc.total_received,
+                    doc.currency_code,
+                    prefer_symbol=prefer_symbol,
+                ),
+            )
+        )
+        rows.append(
+            (
+                "Outstanding Balance",
+                format_currency_value(
+                    doc.outstanding_balance,
+                    doc.currency_code,
+                    prefer_symbol=prefer_symbol,
+                ),
+            )
+        )
+    return rows
+
+
+def sha256_hex(payload: bytes) -> str:
+    """Compute lowercase hexadecimal SHA-256 digest."""
+    return hashlib.sha256(payload).hexdigest()
 
 
 def validate_and_normalize_branding_image(raw_bytes: bytes | None) -> NormalizedDocumentImage | None:
@@ -366,6 +423,10 @@ def assemble_quotation_document_data(
     )
 
     quote_status = str(quotation_row.get("status") or "draft")
+    req_adv_amount = _dec2(quotation_row.get("requested_advance_amount", "0.00"))
+    tot_received = _dec2(quotation_row.get("total_received", "0.00"))
+    out_balance = _dec2(quotation_row.get("outstanding_balance", grand_total))
+    finalized_at_raw = quotation_row.get("finalized_at")
     return QuotationDocumentData(
         quotation_id=UUID(str(quotation_row["id"])),
         quotation_number=quotation_row["quotation_number"],
@@ -373,6 +434,13 @@ def assemble_quotation_document_data(
         status=quote_status,
         is_active=bool(quotation_row.get("is_active", True)),
         is_draft=(quote_status == "draft"),
+        is_finalized=bool(quotation_row.get("is_finalized", False)),
+        finalized_at=(
+            datetime.fromisoformat(str(finalized_at_raw).replace("Z", "+00:00"))
+            if finalized_at_raw
+            else None
+        ),
+        document_mode="draft_live",
         version=int(quotation_row.get("version", 1)),
         revision_number=int(quotation_row.get("revision_number", 1)),
         title=quotation_row["title"],
@@ -402,6 +470,12 @@ def assemble_quotation_document_data(
         sgst_amount=_dec2(quotation_row["sgst_amount"]),
         igst_amount=_dec2(quotation_row["igst_amount"]),
         grand_total=grand_total,
+        requested_advance_type=str(quotation_row.get("requested_advance_type") or "none"),
+        requested_advance_value=_dec2(quotation_row.get("requested_advance_value", "0.00")),
+        requested_advance_amount=req_adv_amount,
+        total_received=tot_received,
+        outstanding_balance=out_balance,
+        payments=[],
         amount_in_words=words,
         payment_terms=payment_terms,
         terms_and_conditions=terms_and_conditions,
@@ -463,13 +537,6 @@ async def prepare_quotation_document(
     requested_template_id: UUID | None = None,
 ) -> tuple[QuotationDocumentData, DocumentBrandingAssets]:
     """Load quotation snapshot (no internal notes/costs), template, and branding assets."""
-    company_row = await supabase.get_company(company_id=company_id, access_token=access_token)
-    if not company_row:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Active company not found.",
-        )
-
     quotation_row = await supabase.get_quotation_detail(
         company_id=company_id,
         quotation_id=quotation_id,
@@ -480,6 +547,37 @@ async def prepare_quotation_document(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Quotation not found in the active company.",
+        )
+
+    if quotation_row.get("is_finalized"):
+        if requested_template_id is not None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Issued quotations are immutable and cannot switch preview templates; create a revision instead.",
+            )
+        snapshot_row = await supabase.get_quotation_document_snapshot(
+            company_id=company_id,
+            quotation_id=quotation_id,
+            access_token=access_token,
+        )
+        if snapshot_row and isinstance(snapshot_row.get("snapshot_payload"), dict):
+            frozen_doc = QuotationDocumentData.model_validate(snapshot_row["snapshot_payload"])
+            frozen_doc = frozen_doc.model_copy(update={"document_mode": "finalized_snapshot"})
+            comp_snap = snapshot_row.get("company_snapshot") or {}
+            assets = await load_company_branding_assets(
+                supabase=supabase,
+                company_id=company_id,
+                company_logo_path=comp_snap.get("logo_path") if isinstance(comp_snap, dict) else None,
+                template=frozen_doc.template,
+                access_token=access_token,
+            )
+            return frozen_doc, assets
+
+    company_row = await supabase.get_company(company_id=company_id, access_token=access_token)
+    if not company_row:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Active company not found.",
         )
 
     templates = await supabase.list_quotation_document_templates(
@@ -505,6 +603,68 @@ async def prepare_quotation_document(
         access_token=access_token,
     )
     return doc_data, assets
+
+
+async def prepare_quotation_balance_statement(
+    *,
+    supabase: SupabaseRestClient,
+    company_id: UUID,
+    quotation_id: UUID,
+    access_token: str,
+) -> tuple[QuotationDocumentData, DocumentBrandingAssets]:
+    """Build a separate Current Balance & Payment Statement without modifying the issued document."""
+    quotation_row = await supabase.get_quotation_detail(
+        company_id=company_id,
+        quotation_id=quotation_id,
+        access_token=access_token,
+        include_internal_notes=False,
+    )
+    if not quotation_row:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Quotation not found in the active company.",
+        )
+
+    base_doc, assets = await prepare_quotation_document(
+        supabase=supabase,
+        company_id=company_id,
+        quotation_id=quotation_id,
+        access_token=access_token,
+        requested_template_id=None,
+    )
+
+    payment_rows = await supabase.list_quotation_payments(
+        company_id=company_id,
+        quotation_id=quotation_id,
+        access_token=access_token,
+        include_notes=False,
+    )
+    safe_payments = [
+        DocumentPaymentSummaryItem(
+            entry_type=str(row["entry_type"]),
+            payment_date=date.fromisoformat(str(row["payment_date"])),
+            payment_category=str(row["payment_category"]),
+            payment_method=str(row["payment_method"]),
+            amount=_dec2(row["amount"]),
+            reversed_payment_id=(
+                UUID(str(row["reversed_payment_id"]))
+                if row.get("reversed_payment_id")
+                else None
+            ),
+        )
+        for row in payment_rows
+    ]
+    statement_doc = base_doc.model_copy(
+        update={
+            "document_mode": "balance_statement",
+            "total_received": _dec2(quotation_row.get("total_received", "0.00")),
+            "outstanding_balance": _dec2(
+                quotation_row.get("outstanding_balance", base_doc.grand_total)
+            ),
+            "payments": safe_payments,
+        }
+    )
+    return statement_doc, assets
 
 
 def build_document_preview_response(

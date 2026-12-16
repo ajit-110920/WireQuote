@@ -53,6 +53,7 @@ const VISIBILITY_TOGGLES: Array<{
     | 'show_discount_column'
     | 'show_gst_column'
     | 'show_gst_breakup'
+    | 'show_advance_balance'
     | 'show_amount_in_words'
     | 'show_payment_terms'
     | 'show_terms_and_conditions'
@@ -72,6 +73,7 @@ const VISIBILITY_TOGGLES: Array<{
   { key: 'show_discount_column', label: 'Discount column' },
   { key: 'show_gst_column', label: 'GST % column' },
   { key: 'show_gst_breakup', label: 'CGST / SGST / IGST breakup' },
+  { key: 'show_advance_balance', label: 'Advance & balance due summary' },
   { key: 'show_amount_in_words', label: 'Amount in words' },
   { key: 'show_payment_terms', label: 'Payment terms' },
   { key: 'show_terms_and_conditions', label: 'Terms & conditions' },
@@ -113,6 +115,7 @@ function buildFormState(tpl: QuotationDocumentTemplateResponse) {
     show_discount_column: tpl.show_discount_column,
     show_gst_column: tpl.show_gst_column,
     show_gst_breakup: tpl.show_gst_breakup,
+    show_advance_balance: tpl.show_advance_balance ?? true,
     show_amount_in_words: tpl.show_amount_in_words,
     show_payment_terms: tpl.show_payment_terms,
     show_terms_and_conditions: tpl.show_terms_and_conditions,
@@ -303,6 +306,7 @@ function DocumentTemplatesWorkspace({
           show_discount_column: form.show_discount_column,
           show_gst_column: form.show_gst_column,
           show_gst_breakup: form.show_gst_breakup,
+          show_advance_balance: form.show_advance_balance,
           show_amount_in_words: form.show_amount_in_words,
           show_payment_terms: form.show_payment_terms,
           show_terms_and_conditions: form.show_terms_and_conditions,

@@ -21,6 +21,17 @@ const CURRENCY_OPTIONS = [
   'INR',
 ]
 
+const TIMEZONE_OPTIONS = [
+  'Asia/Kolkata',
+  'UTC',
+  'Asia/Dubai',
+  'Asia/Singapore',
+  'Europe/London',
+  'America/New_York',
+  'America/Los_Angeles',
+  'Australia/Sydney',
+]
+
 interface CompanySettingsFormProps {
   company: CompanyResponse
   canManageCompany: boolean
@@ -51,6 +62,7 @@ function CompanySettingsForm({
     String(company.default_tax_rate ?? 0),
   )
   const [quotePrefix, setQuotePrefix] = useState(company.quote_prefix)
+  const [timezone, setTimezone] = useState(company.timezone || 'Asia/Kolkata')
   const [terms, setTerms] = useState(company.terms_and_conditions ?? '')
 
   const [nameError, setNameError] = useState<string | null>(null)
@@ -129,6 +141,7 @@ function CompanySettingsForm({
         currency_code: currencyCode,
         default_tax_rate: Number(defaultTaxRate),
         quote_prefix: quotePrefix.trim(),
+        timezone,
         terms_and_conditions: terms.trim() || null,
       })
       setSaveSuccess('Company profile updated.')
@@ -422,6 +435,32 @@ function CompanySettingsForm({
               onChange={(e) => setQuotePrefix(e.target.value)}
               error={prefixError}
             />
+          </div>
+
+          <div className="space-y-1.5">
+            <label
+              htmlFor="settings_timezone"
+              className="block text-sm font-medium text-slate-800"
+            >
+              Company Business Timezone
+            </label>
+            <select
+              id="settings_timezone"
+              name="timezone"
+              disabled={!canManageCompany}
+              value={timezone}
+              onChange={(e) => setTimezone(e.target.value)}
+              className="block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 shadow-xs disabled:bg-slate-100 disabled:text-slate-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900"
+            >
+              {TIMEZONE_OPTIONS.map((tz) => (
+                <option key={tz} value={tz}>
+                  {tz}
+                </option>
+              ))}
+            </select>
+            <p className="text-xs text-slate-500">
+              Used for authoritative quotation validity date expiry checks and business-day defaults.
+            </p>
           </div>
 
           <div className="space-y-1.5">

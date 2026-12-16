@@ -112,14 +112,79 @@ $backendPython = Join-Path $backendDir '.venv\Scripts\python.exe'
 $frontendDir = Join-Path $RepoRoot 'frontend'
 $cmdExe = $env:ComSpec
 
-$pytestArgs = if ($IncludeLiveE2E) { @('-m', 'pytest') } else { @('-m', 'pytest', '-m', 'not live_supabase') }
-Invoke-StageWithDeadline -Label '=== 1/5 Backend pytest ===' -WorkingDirectory $backendDir -FilePath $backendPython -ArgumentList $pytestArgs
-Invoke-StageWithDeadline -Label '=== 2/5 Frontend Lint (oxlint) ===' -WorkingDirectory $frontendDir -FilePath $cmdExe -ArgumentList @('/c', 'npm', 'run', 'lint')
-Invoke-StageWithDeadline -Label '=== 3/5 Frontend Unit/Integration Tests (Vitest) ===' -WorkingDirectory $frontendDir -FilePath $cmdExe -ArgumentList @('/c', 'npm', 'test')
-Invoke-StageWithDeadline -Label '=== 4/5 Frontend Production Build ===' -WorkingDirectory $frontendDir -FilePath $cmdExe -ArgumentList @('/c', 'npm', 'run', 'build')
+if (-not $IncludeLiveE2E) {
+  Invoke-StageWithDeadline -Label '=== 1/5 Backend pytest ===' -WorkingDirectory $backendDir -FilePath $backendPython -ArgumentList @('-m', 'pytest', '-m', 'not live_supabase')
+  Invoke-StageWithDeadline -Label '=== 2/5 Frontend Lint (oxlint) ===' -WorkingDirectory $frontendDir -FilePath $cmdExe -ArgumentList @('/c', 'npm', 'run', 'lint')
+  Invoke-StageWithDeadline -Label '=== 3/5 Frontend Unit/Integration Tests (Vitest) ===' -WorkingDirectory $frontendDir -FilePath $cmdExe -ArgumentList @('/c', 'npm', 'test')
+  Invoke-StageWithDeadline -Label '=== 4/5 Frontend Production Build ===' -WorkingDirectory $frontendDir -FilePath $cmdExe -ArgumentList @('/c', 'npm', 'run', 'build')
+  Invoke-StageWithDeadline -Label '=== 5/5 Playwright Chromium E2E Tests ===' -WorkingDirectory $frontendDir -FilePath $cmdExe -ArgumentList @('/c', 'npm', 'run', 'test:e2e:mocked')
+} else {
+  $suiteDeadlineUtc = [DateTime]::UtcNow.AddSeconds(595)
+  Invoke-StageWithDeadline -Label '=== 1/6 Backend pytest (offline) ===' -WorkingDirectory $backendDir -FilePath $backendPython -ArgumentList @('-m', 'pytest', '-m', 'not live_supabase')
+  Invoke-StageWithDeadline -Label '=== 2/6 Frontend Lint (oxlint) ===' -WorkingDirectory $frontendDir -FilePath $cmdExe -ArgumentList @('/c', 'npm', 'run', 'lint')
+  Invoke-StageWithDeadline -Label '=== 3/6 Frontend Unit/Integration Tests (Vitest) ===' -WorkingDirectory $frontendDir -FilePath $cmdExe -ArgumentList @('/c', 'npm', 'test')
+  Invoke-StageWithDeadline -Label '=== 4/6 Frontend Production Build ===' -WorkingDirectory $frontendDir -FilePath $cmdExe -ArgumentList @('/c', 'npm', 'run', 'build')
 
-$e2eArgs = if ($IncludeLiveE2E) { @('/c', 'npm', 'run', 'test:e2e') } else { @('/c', 'npm', 'run', 'test:e2e:mocked') }
-Invoke-StageWithDeadline -Label '=== 5/5 Playwright Chromium E2E Tests ===' -WorkingDirectory $frontendDir -FilePath $cmdExe -ArgumentList $e2eArgs
+  Write-Host ''
+  Write-Host '=== 5/6 Parallel: Backend Live pytest + Playwright Mocked Chromium ==='
+  $pyOut = [System.IO.Path]::GetTempFileName()
+  $pyErr = [System.IO.Path]::GetTempFileName()
+  $pwOut = [System.IO.Path]::GetTempFileName()
+  $pwErr = [System.IO.Path]::GetTempFileName()
+  $pyProc = $null
+  $pwProc = $null
+  try {
+    $pyProc = Start-Process -FilePath $backendPython -ArgumentList @('-m', 'pytest', '-m', 'live_supabase') -WorkingDirectory $backendDir -NoNewWindow -PassThru -RedirectStandardOutput $pyOut -RedirectStandardError $pyErr
+    $pwProc = Start-Process -FilePath $cmdExe -ArgumentList @('/c', 'npx', 'playwright', 'test', '--project=chromium-mocked') -WorkingDirectory $frontendDir -NoNewWindow -PassThru -RedirectStandardOutput $pwOut -RedirectStandardError $pwErr
+    $null = $pyProc.Handle
+    $null = $pwProc.Handle
+
+    while ((-not $pyProc.HasExited) -or (-not $pwProc.HasExited)) {
+      if ([DateTime]::UtcNow -ge $suiteDeadlineUtc) {
+        Write-Warning 'Parallel live-pytest / mocked-Playwright stage exceeded overall 600s deadline. Terminating child process trees...'
+        throw 'Parallel stage exceeded overall 600s deadline.'
+      }
+      Start-Sleep -Milliseconds 500
+      $pyProc.Refresh()
+      $pwProc.Refresh()
+    }
+
+    $pyProc.WaitForExit()
+    $pwProc.WaitForExit()
+
+    Write-Host '--- [5a] Backend Live pytest output ---'
+    if (Test-Path $pyOut) { Get-Content -Path $pyOut }
+    if ((Test-Path $pyErr) -and ((Get-Item $pyErr).Length -gt 0)) { Get-Content -Path $pyErr }
+    Write-Host '--- [5b] Playwright Mocked Chromium output ---'
+    if (Test-Path $pwOut) { Get-Content -Path $pwOut }
+    if ((Test-Path $pwErr) -and ((Get-Item $pwErr).Length -gt 0)) { Get-Content -Path $pwErr }
+
+    if ($pyProc.ExitCode -ne 0) {
+      throw "Backend live pytest failed with exit code $($pyProc.ExitCode)."
+    }
+    if ($pwProc.ExitCode -ne 0) {
+      throw "Playwright mocked E2E failed with exit code $($pwProc.ExitCode)."
+    }
+  } finally {
+    foreach ($p in @($pyProc, $pwProc)) {
+      if ($null -ne $p) {
+        try {
+          $p.Refresh()
+          if (-not $p.HasExited) {
+            & taskkill.exe /PID $p.Id /T /F 2>&1 | Out-Null
+          }
+        } catch {
+          # Ignore process already exited
+        }
+      }
+    }
+    foreach ($f in @($pyOut, $pyErr, $pwOut, $pwErr)) {
+      if (Test-Path $f) { Remove-Item -Path $f -Force -ErrorAction SilentlyContinue }
+    }
+  }
+
+  Invoke-StageWithDeadline -Label '=== 6/6 Playwright Chromium Live E2E Tests ===' -WorkingDirectory $frontendDir -FilePath $cmdExe -ArgumentList @('/c', 'npx', 'playwright', 'test', '--project=chromium-live')
+}
 
 Write-Host ("All stages passed in {0:n1}s." -f $OverallWatch.Elapsed.TotalSeconds) -ForegroundColor Green
 exit 0

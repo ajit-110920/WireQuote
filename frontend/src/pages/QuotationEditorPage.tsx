@@ -9,6 +9,8 @@ import {
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import { DashboardLayout } from '@/components/layout/DashboardLayout'
 import { QuotationDocumentPreviewModal } from '@/components/quotations/QuotationDocumentPreviewModal'
+import { QuotationDuplicateModal } from '@/components/quotations/QuotationDuplicateModal'
+import { QuotationManagementPanel } from '@/components/quotations/QuotationManagementPanel'
 import { Alert } from '@/components/ui/Alert'
 import { Button } from '@/components/ui/Button'
 import { Card } from '@/components/ui/Card'
@@ -33,11 +35,13 @@ import type { MaterialResponse } from '@/types/material'
 import type {
   DiscountType,
   GstPricingMode,
+  QuotationDetailResponse,
   QuotationDraftSavePayload,
   QuotationItemInput,
   QuotationItemType,
   QuotationPreviewResponse,
   QuotationSectionInput,
+  RequestedAdvanceType,
   TaxMode,
   TaxTreatment,
 } from '@/types/quotation'
@@ -128,6 +132,8 @@ function serializeDraftSignature(payload: {
   taxMode: TaxMode
   quoteDiscountType: DiscountType
   quoteDiscountValue: string
+  requestedAdvanceType: RequestedAdvanceType
+  requestedAdvanceValue: string
   paymentTerms: string
   termsAndConditions: string
   customerNotes: string
@@ -162,6 +168,7 @@ function QuotationEditorWorkspace({
     activeRole === 'owner' || activeRole === 'admin' || activeRole === 'estimator'
 
   const [loadedQuoteKey, setLoadedQuoteKey] = useState('')
+  const preloadedQuoteKeyRef = useRef('')
   const [customersLoadedFor, setCustomersLoadedFor] = useState('')
   const [customers, setCustomers] = useState<CustomerResponse[]>([])
 
@@ -169,6 +176,7 @@ function QuotationEditorWorkspace({
   const [quoteStatus, setQuoteStatus] = useState<string>('draft')
   const [quoteActive, setQuoteActive] = useState<boolean>(true)
   const [version, setVersion] = useState<number | null>(null)
+  const [loadedDetail, setLoadedDetail] = useState<QuotationDetailResponse | null>(null)
 
   const defaultToday = useMemo(() => todayIsoDate(), [])
   const [customerId, setCustomerId] = useState('')
@@ -183,6 +191,9 @@ function QuotationEditorWorkspace({
   const [taxMode, setTaxMode] = useState<TaxMode>('auto')
   const [quoteDiscountType, setQuoteDiscountType] = useState<DiscountType>('none')
   const [quoteDiscountValue, setQuoteDiscountValue] = useState('0.00')
+  const [requestedAdvanceType, setRequestedAdvanceType] =
+    useState<RequestedAdvanceType>('none')
+  const [requestedAdvanceValue, setRequestedAdvanceValue] = useState('0.00')
   const [paymentTerms, setPaymentTerms] = useState('')
   const [termsAndConditions, setTermsAndConditions] = useState(defaultTerms ?? '')
   const [customerNotes, setCustomerNotes] = useState('')
@@ -214,6 +225,8 @@ function QuotationEditorWorkspace({
   const [docTemplates, setDocTemplates] = useState<QuotationDocumentTemplateResponse[]>([])
   const [selectedTemplateId, setSelectedTemplateId] = useState<string>('')
   const [docPreviewOpen, setDocPreviewOpen] = useState(false)
+  const [docPreviewMode, setDocPreviewMode] = useState<'standard' | 'balance_statement'>('standard')
+  const [duplicateOpen, setDuplicateOpen] = useState(false)
   const [docDownloading, setDocDownloading] = useState<'pdf' | 'docx' | null>(null)
 
   const quoteLoadKey = quotationId ? `${companyId}:${quotationId}:${reloadNonce}` : ''
@@ -233,6 +246,8 @@ function QuotationEditorWorkspace({
     taxMode,
     quoteDiscountType,
     quoteDiscountValue,
+    requestedAdvanceType,
+    requestedAdvanceValue,
     paymentTerms,
     termsAndConditions,
     customerNotes,
@@ -244,7 +259,9 @@ function QuotationEditorWorkspace({
     quotationId ? '' : currentSignature,
   )
 
-  const isReadOnly = !isRoleEditor || quoteStatus !== 'draft' || !quoteActive
+  const isFinalized = Boolean(loadedDetail?.is_finalized)
+  const isReadOnly =
+    !isRoleEditor || quoteStatus !== 'draft' || !quoteActive || isFinalized
   const isDirty = Boolean(savedSignature) && currentSignature !== savedSignature
 
   useEffect(() => {
@@ -289,6 +306,7 @@ function QuotationEditorWorkspace({
 
   // Load existing quotation if editing/viewing
   const applyDetailToState = useCallback((detail: Awaited<ReturnType<typeof fetchQuotationDetail>>) => {
+    setLoadedDetail(detail)
     setQuoteNumber(detail.quotation_number)
     setQuoteStatus(detail.status)
     setQuoteActive(detail.is_active)
@@ -308,6 +326,8 @@ function QuotationEditorWorkspace({
     setTaxMode(detail.tax_mode)
     setQuoteDiscountType(detail.discount_type)
     setQuoteDiscountValue(detail.discount_value)
+    setRequestedAdvanceType(detail.requested_advance_type ?? 'none')
+    setRequestedAdvanceValue(detail.requested_advance_value ?? '0.00')
     setPaymentTerms(detail.payment_terms ?? '')
     setTermsAndConditions(detail.terms_and_conditions ?? '')
     setCustomerNotes(detail.customer_notes ?? '')
@@ -355,6 +375,8 @@ function QuotationEditorWorkspace({
         taxMode: detail.tax_mode,
         quoteDiscountType: detail.discount_type,
         quoteDiscountValue: detail.discount_value,
+        requestedAdvanceType: detail.requested_advance_type ?? 'none',
+        requestedAdvanceValue: detail.requested_advance_value ?? '0.00',
         paymentTerms: detail.payment_terms ?? '',
         termsAndConditions: detail.terms_and_conditions ?? '',
         customerNotes: detail.customer_notes ?? '',
@@ -368,6 +390,10 @@ function QuotationEditorWorkspace({
 
   useEffect(() => {
     if (!quotationId) return
+    if (preloadedQuoteKeyRef.current === quoteLoadKey) {
+      preloadedQuoteKeyRef.current = ''
+      return
+    }
     const controller = new AbortController()
     fetchQuotationDetail(accessToken, companyId, quotationId, controller.signal)
       .then((detail) => {
@@ -483,6 +509,11 @@ function QuotationEditorWorkspace({
           discount_type: quoteDiscountType,
           discount_value:
             quoteDiscountType === 'none' ? '0.00' : quoteDiscountValue.trim() || '0',
+          requested_advance_type: requestedAdvanceType,
+          requested_advance_value:
+            requestedAdvanceType === 'none'
+              ? '0.00'
+              : requestedAdvanceValue.trim() || '0',
           items: buildItemInputs(),
         },
         controller.signal,
@@ -521,6 +552,8 @@ function QuotationEditorWorkspace({
     taxMode,
     quoteDiscountType,
     quoteDiscountValue,
+    requestedAdvanceType,
+    requestedAdvanceValue,
     buildItemInputs,
   ])
 
@@ -719,6 +752,11 @@ function QuotationEditorWorkspace({
       discount_type: quoteDiscountType,
       discount_value:
         quoteDiscountType === 'none' ? '0.00' : quoteDiscountValue.trim() || '0',
+      requested_advance_type: requestedAdvanceType,
+      requested_advance_value:
+        requestedAdvanceType === 'none'
+          ? '0.00'
+          : requestedAdvanceValue.trim() || '0',
       payment_terms: paymentTerms.trim() || null,
       terms_and_conditions: termsAndConditions.trim() || null,
       customer_notes: customerNotes.trim() || null,
@@ -737,6 +775,9 @@ function QuotationEditorWorkspace({
       const savedMessage = `Saved draft quotation ${saved.quotation_number} (v${saved.version}).`
       setNotice(savedMessage)
       if (!quotationId) {
+        const nextKey = `${companyId}:${saved.id}:${reloadNonce}`
+        preloadedQuoteKeyRef.current = nextKey
+        setLoadedQuoteKey(nextKey)
         navigate(`/quotations/${saved.id}`, {
           replace: true,
           state: { notice: savedMessage },
@@ -792,7 +833,7 @@ function QuotationEditorWorkspace({
           companyId,
           quotationId,
           displayNum,
-          selectedTemplateId || null,
+          isFinalized ? null : selectedTemplateId || null,
         )
       } else {
         await downloadQuotationDocx(
@@ -800,7 +841,7 @@ function QuotationEditorWorkspace({
           companyId,
           quotationId,
           displayNum,
-          selectedTemplateId || null,
+          isFinalized ? null : selectedTemplateId || null,
         )
       }
     } catch (err: unknown) {
@@ -840,6 +881,7 @@ function QuotationEditorWorkspace({
   const displayedSupply = calcPreview?.resolved_tax_supply ?? 'unassigned'
 
   return (
+    <div className="space-y-6">
     <form onSubmit={handleSave} className="space-y-6">
       {/* Header Bar */}
       <div className="flex flex-wrap items-start justify-between gap-4">
@@ -851,9 +893,11 @@ function QuotationEditorWorkspace({
             {quoteNumber ? `${quoteNumber} (v${version ?? 1})` : 'Quotation Builder'}
           </h1>
           <p className="text-xs text-slate-600 mt-0.5">
-            {isDirty
-              ? 'Unsaved edits pending — totals reconcile with the authoritative server calculation engine.'
-              : 'All saved changes are safely persisted with historical rate and customer snapshots.'}
+            {isFinalized
+              ? 'Finalized issued quotation — document content and financial totals are locked permanently.'
+              : isDirty
+                ? 'Unsaved edits pending — totals reconcile with the authoritative server calculation engine.'
+                : 'All saved changes are safely persisted with historical rate and customer snapshots.'}
           </p>
         </div>
 
@@ -863,7 +907,7 @@ function QuotationEditorWorkspace({
           </Button>
           {quotationId && (
             <>
-              {docTemplates.length > 0 && (
+              {docTemplates.length > 0 && !isFinalized && (
                 <select
                   aria-label="Select document template"
                   value={selectedTemplateId}
@@ -880,9 +924,12 @@ function QuotationEditorWorkspace({
               <Button
                 type="button"
                 variant="outline"
-                onClick={() => setDocPreviewOpen(true)}
+                onClick={() => {
+                  setDocPreviewMode('standard')
+                  setDocPreviewOpen(true)
+                }}
               >
-                Preview Document
+                {isFinalized ? 'Preview Snapshot' : 'Preview Document'}
               </Button>
               <Button
                 type="button"
@@ -1735,6 +1782,44 @@ function QuotationEditorWorkspace({
             </div>
           </div>
 
+          <div className="space-y-2 border-b border-slate-200 pb-3">
+            <label className="block text-xs font-medium text-slate-600">
+              Requested Advance
+            </label>
+            <div className="flex gap-2">
+              <select
+                aria-label="Requested advance type"
+                disabled={isReadOnly}
+                value={requestedAdvanceType}
+                onChange={(e) => {
+                  const nextType = e.target.value as RequestedAdvanceType
+                  setRequestedAdvanceType(nextType)
+                  if (nextType === 'none') setRequestedAdvanceValue('0.00')
+                }}
+                className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm"
+              >
+                <option value="none">None</option>
+                <option value="percentage">Percentage (%)</option>
+                <option value="fixed">Fixed Amount</option>
+              </select>
+
+              {requestedAdvanceType !== 'none' && (
+                <input
+                  type="number"
+                  aria-label="Requested advance value"
+                  disabled={isReadOnly}
+                  min="0"
+                  max={requestedAdvanceType === 'percentage' ? '100' : undefined}
+                  step="0.01"
+                  value={requestedAdvanceValue}
+                  onWheel={(e) => e.currentTarget.blur()}
+                  onChange={(e) => setRequestedAdvanceValue(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm"
+                />
+              )}
+            </div>
+          </div>
+
           <dl className="space-y-2 text-sm">
             <div className="flex justify-between text-slate-600">
               <dt>Gross Subtotal</dt>
@@ -1780,6 +1865,17 @@ function QuotationEditorWorkspace({
                 {formatMoney(calcPreview?.grand_total ?? '0.00', currencyCode)}
               </dd>
             </div>
+            {Number(calcPreview?.requested_advance_amount ?? 0) > 0 && (
+              <div className="flex justify-between text-xs font-medium text-amber-900 bg-amber-50 rounded px-2 py-1.5">
+                <dt>Requested Advance</dt>
+                <dd data-testid="quote-requested-advance">
+                  {formatMoney(
+                    calcPreview?.requested_advance_amount ?? '0.00',
+                    currencyCode,
+                  )}
+                </dd>
+              </div>
+            )}
           </dl>
 
           {!isReadOnly && (
@@ -1789,6 +1885,32 @@ function QuotationEditorWorkspace({
           )}
         </Card>
       </div>
+    </form>
+
+      {quotationId && loadedDetail && (
+        <QuotationManagementPanel
+          accessToken={accessToken}
+          companyId={companyId}
+          activeRole={activeRole}
+          detail={loadedDetail}
+          isDirty={isDirty}
+          selectedTemplateId={selectedTemplateId}
+          onDetailUpdated={(updated, nextNotice) => {
+            applyDetailToState(updated)
+            if (nextNotice) setNotice(nextNotice)
+          }}
+          onOpenBalancePreview={() => {
+            setDocPreviewMode('balance_statement')
+            setDocPreviewOpen(true)
+          }}
+          onOpenFinalizedPreview={() => {
+            setDocPreviewMode('standard')
+            setDocPreviewOpen(true)
+          }}
+          onDuplicate={() => setDuplicateOpen(true)}
+          onOpenRevision={(revId) => navigate(`/quotations/${revId}`)}
+        />
+      )}
 
       {docPreviewOpen && quotationId && (
         <QuotationDocumentPreviewModal
@@ -1798,7 +1920,9 @@ function QuotationEditorWorkspace({
           quotationNumber={quoteNumber ?? quotationId}
           initialTemplateId={selectedTemplateId || null}
           expectedVersion={version}
-          canAssignTemplate={!isReadOnly}
+          canAssignTemplate={!isReadOnly && docPreviewMode === 'standard'}
+          isFinalized={isFinalized}
+          mode={docPreviewMode}
           hasUnsavedChanges={isDirty}
           onClose={() => setDocPreviewOpen(false)}
           onTemplateAssigned={(tplId, nextVersion) => {
@@ -1806,6 +1930,23 @@ function QuotationEditorWorkspace({
             if (typeof nextVersion === 'number') {
               setVersion(nextVersion)
             }
+          }}
+        />
+      )}
+
+      {duplicateOpen && loadedDetail && (
+        <QuotationDuplicateModal
+          accessToken={accessToken}
+          companyId={companyId}
+          sourceQuote={loadedDetail}
+          onClose={() => setDuplicateOpen(false)}
+          onDuplicated={(created) => {
+            setDuplicateOpen(false)
+            navigate(`/quotations/${created.id}`, {
+              state: {
+                notice: `Duplicated ${loadedDetail.quotation_number} into new draft ${created.quotation_number}.`,
+              },
+            })
           }}
         />
       )}
@@ -1843,7 +1984,7 @@ function QuotationEditorWorkspace({
           </Card>
         </div>
       )}
-    </form>
+    </div>
   )
 }
 

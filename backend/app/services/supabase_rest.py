@@ -211,6 +211,11 @@ class SupabaseRestClient:
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="You do not have permission to perform this action.",
             )
+        if code == "42901":
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail=message,
+            )
         if code == "40001":
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
@@ -238,9 +243,15 @@ class SupabaseRestClient:
                 detail=fk_detail,
             )
         if code == "23505":
+            lower_msg = message.lower()
+            conflict_detail = (
+                message
+                if any(word in lower_msg for word in ("idempotency", "already been reversed"))
+                else "A conflicting record already exists."
+            )
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
-                detail="A conflicting record already exists.",
+                detail=conflict_detail,
             )
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
@@ -281,7 +292,7 @@ class SupabaseRestClient:
                 "select": (
                     "id,company_id,role,is_active,created_at,"
                     "companies(id,name,slug,email,phone,address,website,"
-                    "tax_id,currency_code,default_tax_rate,quote_prefix,"
+                    "tax_id,currency_code,default_tax_rate,quote_prefix,timezone,"
                     "terms_and_conditions,logo_path,created_by,created_at,updated_at)"
                 ),
                 "order": "created_at.asc",
@@ -344,7 +355,7 @@ class SupabaseRestClient:
                 "id": f"eq.{company_id}",
                 "select": (
                     "id,name,slug,email,phone,address,website,tax_id,"
-                    "currency_code,default_tax_rate,quote_prefix,"
+                    "currency_code,default_tax_rate,quote_prefix,timezone,"
                     "terms_and_conditions,logo_path,created_by,created_at,updated_at"
                 ),
                 "limit": "1",
@@ -892,470 +903,6 @@ class SupabaseRestClient:
             else {"inserted_count": len(rows), "skipped_duplicate_count": 0}
         )
 
-    @staticmethod
-    def _quotation_select_clause(include_internal_notes: bool) -> str:
-        base_cols = (
-            "id,company_id,customer_id,quotation_number,financial_year,sequence_number,"
-            "status,version,revision_number,template_id,source_type,title,project_name,reference_number,"
-            "quotation_date,validity_date,currency_code,"
-            "customer_type_snapshot,customer_name_snapshot,customer_business_name_snapshot,"
-            "customer_contact_person_snapshot,customer_email_snapshot,customer_phone_snapshot,"
-            "customer_billing_address_snapshot,customer_site_address_snapshot,"
-            "customer_city_snapshot,customer_state_snapshot,customer_postal_code_snapshot,"
-            "customer_country_snapshot,customer_tax_id_snapshot,"
-            "company_state,place_of_supply_state,gst_pricing_mode,tax_mode,resolved_tax_supply,"
-            "discount_type,discount_value,gross_subtotal,item_discount_total,"
-            "net_before_quote_discount,quote_discount_amount,taxable_amount,"
-            "tax_amount,cgst_amount,sgst_amount,igst_amount,grand_total,"
-            "payment_terms,terms_and_conditions,customer_notes,"
-            "is_active,created_by,updated_by,created_at,updated_at"
-        )
-        if include_internal_notes:
-            return f"{base_cols},quotation_internal_notes(notes)"
-        return base_cols
-
-    @staticmethod
-    def _normalize_quotation_row(row: dict[str, Any], include_internal_notes: bool) -> dict[str, Any]:
-        normalized = dict(row)
-        notes_rel = normalized.pop("quotation_internal_notes", None)
-        if include_internal_notes:
-            if isinstance(notes_rel, dict):
-                normalized["internal_notes"] = notes_rel.get("notes")
-            elif isinstance(notes_rel, list) and notes_rel:
-                normalized["internal_notes"] = notes_rel[0].get("notes")
-            else:
-                normalized.setdefault("internal_notes", None)
-        return normalized
-
-    async def get_quotation_number_config(
-        self,
-        company_id: UUID,
-        access_token: str,
-    ) -> dict[str, Any] | None:
-        rows = await self._request(
-            "GET",
-            "/quotation_number_configs",
-            access_token,
-            params={
-                "company_id": f"eq.{company_id}",
-                "select": "company_id,prefix,separator,use_financial_year,financial_year_format,sequence_padding,starting_number",
-                "limit": "1",
-            },
-        )
-        if isinstance(rows, list) and rows:
-            return rows[0]
-        return None
-
-    async def get_quotation_number_sequence(
-        self,
-        company_id: UUID,
-        financial_year_key: str,
-        access_token: str,
-    ) -> int:
-        rows = await self._request(
-            "GET",
-            "/quotation_number_sequences",
-            access_token,
-            params={
-                "company_id": f"eq.{company_id}",
-                "financial_year_key": f"eq.{financial_year_key}",
-                "select": "last_number",
-                "limit": "1",
-            },
-        )
-        if isinstance(rows, list) and rows:
-            return int(rows[0].get("last_number", 0))
-        return 0
-
-    async def upsert_quotation_number_config(
-        self,
-        payload: dict[str, Any],
-        access_token: str,
-    ) -> dict[str, Any]:
-        rows = await self._request(
-            "POST",
-            "/quotation_number_configs",
-            access_token,
-            params={"on_conflict": "company_id"},
-            json_body=payload,
-            extra_headers={"Prefer": "resolution=merge-duplicates,return=representation"},
-        )
-        if isinstance(rows, list) and rows:
-            return rows[0]
-        if isinstance(rows, dict):
-            return rows
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="Unexpected response while saving quotation numbering settings.",
-        )
-
-    async def list_quotations(
-        self,
-        company_id: UUID,
-        access_token: str,
-        *,
-        page: int = 1,
-        page_size: int = 20,
-        search: str | None = None,
-        status_filter: str = "active",
-        quote_status: str | None = None,
-        customer_id: UUID | None = None,
-        sort_by: str = "quotation_date",
-        sort_dir: str = "desc",
-    ) -> tuple[list[dict[str, Any]], int]:
-        params: dict[str, str] = {
-            "company_id": f"eq.{company_id}",
-            "select": self._quotation_select_clause(False),
-            "limit": str(page_size),
-            "offset": str((page - 1) * page_size),
-            "order": f"{sort_by}.{sort_dir},id.desc",
-        }
-        if status_filter == "active":
-            params["is_active"] = "eq.true"
-        elif status_filter == "archived":
-            params["is_active"] = "eq.false"
-        if quote_status:
-            params["status"] = f"eq.{quote_status}"
-        if customer_id is not None:
-            params["customer_id"] = f"eq.{customer_id}"
-        if search:
-            safe_term = sanitize_postgrest_search(search)
-            if safe_term:
-                params["or"] = (
-                    f"(quotation_number.ilike.*{safe_term}*,"
-                    f"title.ilike.*{safe_term}*,"
-                    f"project_name.ilike.*{safe_term}*,"
-                    f"customer_name_snapshot.ilike.*{safe_term}*,"
-                    f"customer_business_name_snapshot.ilike.*{safe_term}*)"
-                )
-
-        rows, headers = await self._request_with_headers(
-            "GET",
-            "/quotations",
-            access_token,
-            params=params,
-            extra_headers={"Prefer": "count=exact"},
-        )
-        items = rows if isinstance(rows, list) else []
-        total = _parse_total_from_content_range(headers.get("content-range"), len(items))
-        return items, total
-
-    async def get_quotation_detail(
-        self,
-        company_id: UUID,
-        quotation_id: UUID,
-        access_token: str,
-        *,
-        include_internal_notes: bool = False,
-    ) -> dict[str, Any] | None:
-        rows = await self._request(
-            "GET",
-            "/quotations",
-            access_token,
-            params={
-                "id": f"eq.{quotation_id}",
-                "company_id": f"eq.{company_id}",
-                "select": self._quotation_select_clause(include_internal_notes),
-                "limit": "1",
-            },
-        )
-        if not (isinstance(rows, list) and rows):
-            return None
-        header = self._normalize_quotation_row(rows[0], include_internal_notes)
-        sections = await self._request(
-            "GET",
-            "/quotation_sections",
-            access_token,
-            params={
-                "company_id": f"eq.{company_id}",
-                "quotation_id": f"eq.{quotation_id}",
-                "select": "id,company_id,quotation_id,title,description,sort_order",
-                "order": "sort_order.asc,id.asc",
-            },
-        )
-        items = await self._request(
-            "GET",
-            "/quotation_items",
-            access_token,
-            params={
-                "company_id": f"eq.{company_id}",
-                "quotation_id": f"eq.{quotation_id}",
-                "select": (
-                    "id,company_id,quotation_id,section_id,item_type,material_id,service_id,"
-                    "item_code,name,description,hsn_sac_code,unit_name,unit_symbol,"
-                    "quantity,unit_price,discount_type,discount_value,tax_treatment,gst_rate,"
-                    "line_gross,line_item_discount,line_net_amount,line_quote_discount,"
-                    "line_taxable_amount,line_tax_amount,line_total,sort_order"
-                ),
-                "order": "sort_order.asc,id.asc",
-            },
-        )
-        header["sections"] = sections if isinstance(sections, list) else []
-        header["items"] = items if isinstance(items, list) else []
-        return header
-
-    async def save_quotation_draft_rpc(
-        self,
-        company_id: UUID,
-        quotation_id: UUID | None,
-        expected_version: int | None,
-        header: dict[str, Any],
-        sections: list[dict[str, Any]],
-        items: list[dict[str, Any]],
-        internal_notes: str | None,
-        access_token: str,
-    ) -> dict[str, Any]:
-        result = await self._request(
-            "POST",
-            "/rpc/save_quotation_draft",
-            access_token,
-            json_body={
-                "p_company_id": str(company_id),
-                "p_quotation_id": str(quotation_id) if quotation_id else None,
-                "p_expected_version": expected_version,
-                "p_header": header,
-                "p_sections": sections,
-                "p_items": items,
-                "p_internal_notes": internal_notes,
-            },
-        )
-        if isinstance(result, dict) and "id" in result:
-            return result
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="Unexpected response while saving quotation draft.",
-        )
-
-    async def set_quotation_active_state(
-        self,
-        company_id: UUID,
-        quotation_id: UUID,
-        is_active: bool,
-        access_token: str,
-    ) -> dict[str, Any] | None:
-        row = await self._request(
-            "POST",
-            "/rpc/set_quotation_active_state",
-            access_token,
-            json_body={
-                "p_company_id": str(company_id),
-                "p_quotation_id": str(quotation_id),
-                "p_is_active": is_active,
-            },
-        )
-        if isinstance(row, dict) and row.get("id"):
-            return row
-        return None
-
-    async def download_storage_object(
-        self,
-        object_path: str,
-        access_token: str,
-        *,
-        bucket: str = "company-assets",
-        max_bytes: int = 2 * 1024 * 1024,
-    ) -> bytes | None:
-        """Download a private storage object using the caller's verified JWT."""
-        base_url, publishable_key = self._ensure_configured()
-        safe_path = quote(object_path.lstrip("/"), safe="/")
-        url = f"{base_url}/storage/v1/object/authenticated/{quote(bucket, safe='')}/{safe_path}"
-        headers = {
-            "apikey": publishable_key,
-            "Authorization": f"Bearer {access_token}",
-        }
-        client = self._get_shared_client()
-        try:
-            response = await client.request("GET", url, headers=headers)
-            client.cookies.clear()
-        except httpx2.HTTPError as exc:
-            await self._discard_shared_client()
-            raise HTTPException(
-                status_code=status.HTTP_502_BAD_GATEWAY,
-                detail="Unable to retrieve company branding asset.",
-            ) from exc
-
-        if response.status_code == status.HTTP_401_UNAUTHORIZED:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Authentication rejected while retrieving company branding asset.",
-                headers={"WWW-Authenticate": "Bearer"},
-            )
-        if response.status_code == status.HTTP_403_FORBIDDEN:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="You do not have permission to access this company branding asset.",
-            )
-        if response.status_code in {status.HTTP_400_BAD_REQUEST, status.HTTP_404_NOT_FOUND}:
-            return None
-        if response.status_code >= 400:
-            raise HTTPException(
-                status_code=status.HTTP_502_BAD_GATEWAY,
-                detail="Failed to retrieve company branding asset.",
-            )
-
-        raw = response.content
-        if len(raw) > max_bytes:
-            return None
-        return raw
-
-    _DOCUMENT_TEMPLATE_COLUMNS = (
-        "id,company_id,name,layout_key,description,is_default,is_active,template_version,"
-        "document_title,paper_size,primary_color,accent_color,"
-        "margin_top_mm,margin_bottom_mm,margin_left_mm,margin_right_mm,"
-        "use_company_logo,letterhead_path,signature_path,header_text,footer_text,"
-        "signatory_label,signatory_name,show_customer_signature,customer_signatory_label,"
-        "show_company_address,show_company_gstin,show_company_contact,"
-        "show_hsn_sac,show_item_code,show_item_description,"
-        "show_discount_column,show_gst_column,show_gst_breakup,show_amount_in_words,"
-        "show_payment_terms,show_terms_and_conditions,show_customer_notes,"
-        "show_signature_block,show_page_numbers,show_draft_watermark,"
-        "default_payment_terms,default_terms_and_conditions,default_customer_notes,"
-        "created_by,updated_by,created_at,updated_at"
-    )
-
-    async def list_quotation_document_templates(
-        self,
-        company_id: UUID,
-        access_token: str,
-        *,
-        include_archived: bool = False,
-    ) -> list[dict[str, Any]]:
-        params: dict[str, str] = {
-            "company_id": f"eq.{company_id}",
-            "select": self._DOCUMENT_TEMPLATE_COLUMNS,
-            "order": "is_active.desc,is_default.desc,name.asc",
-        }
-        if not include_archived:
-            params["is_active"] = "eq.true"
-
-        rows = await self._request(
-            "GET",
-            "/quotation_document_templates",
-            access_token,
-            params=params,
-        )
-        items = rows if isinstance(rows, list) else []
-        if not items:
-            seeded = await self._request(
-                "POST",
-                "/rpc/seed_default_quotation_document_templates",
-                access_token,
-                json_body={"p_company_id": str(company_id)},
-            )
-            if isinstance(seeded, list):
-                items = [row for row in seeded if include_archived or row.get("is_active", True)]
-        return items
-
-    async def get_quotation_document_template(
-        self,
-        company_id: UUID,
-        template_id: UUID,
-        access_token: str,
-    ) -> dict[str, Any] | None:
-        rows = await self._request(
-            "GET",
-            "/quotation_document_templates",
-            access_token,
-            params={
-                "company_id": f"eq.{company_id}",
-                "id": f"eq.{template_id}",
-                "select": self._DOCUMENT_TEMPLATE_COLUMNS,
-                "limit": "1",
-            },
-        )
-        if isinstance(rows, list) and rows:
-            return rows[0]
-        return None
-
-    async def create_quotation_document_template(
-        self,
-        payload: dict[str, Any],
-        access_token: str,
-    ) -> dict[str, Any]:
-        rows = await self._request(
-            "POST",
-            "/quotation_document_templates",
-            access_token,
-            json_body=payload,
-            extra_headers={"Prefer": "return=representation"},
-        )
-        if isinstance(rows, list) and rows:
-            return rows[0]
-        if isinstance(rows, dict):
-            return rows
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="Unexpected response while creating document template.",
-        )
-
-    async def update_quotation_document_template(
-        self,
-        company_id: UUID,
-        template_id: UUID,
-        updates: dict[str, Any],
-        access_token: str,
-    ) -> dict[str, Any] | None:
-        rows = await self._request(
-            "PATCH",
-            "/quotation_document_templates",
-            access_token,
-            params={
-                "id": f"eq.{template_id}",
-                "company_id": f"eq.{company_id}",
-                "select": self._DOCUMENT_TEMPLATE_COLUMNS,
-            },
-            json_body=updates,
-            extra_headers={"Prefer": "return=representation"},
-        )
-        if isinstance(rows, list) and rows:
-            return rows[0]
-        return None
-
-    async def set_default_quotation_document_template(
-        self,
-        company_id: UUID,
-        template_id: UUID,
-        access_token: str,
-    ) -> dict[str, Any]:
-        result = await self._request(
-            "POST",
-            "/rpc/set_default_quotation_document_template",
-            access_token,
-            json_body={
-                "p_company_id": str(company_id),
-                "p_template_id": str(template_id),
-            },
-        )
-        if isinstance(result, dict) and result.get("id"):
-            return result
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="Unexpected response while updating default document template.",
-        )
-
-    async def set_quotation_document_template(
-        self,
-        company_id: UUID,
-        quotation_id: UUID,
-        template_id: UUID,
-        access_token: str,
-        *,
-        expected_version: int,
-    ) -> dict[str, Any] | None:
-        result = await self._request(
-            "POST",
-            "/rpc/set_quotation_document_template",
-            access_token,
-            json_body={
-                "p_company_id": str(company_id),
-                "p_quotation_id": str(quotation_id),
-                "p_template_id": str(template_id),
-                "p_expected_version": expected_version,
-            },
-        )
-        if isinstance(result, dict) and result.get("id"):
-            return result
-        return None
 
     @staticmethod
     def _service_select_clause(include_cost_price: bool) -> str:
@@ -1666,7 +1213,9 @@ class SupabaseRestClient:
     def _quotation_select_clause(include_internal_notes: bool) -> str:
         base_cols = (
             "id,company_id,customer_id,quotation_number,financial_year,sequence_number,"
-            "status,version,revision_number,template_id,source_type,title,project_name,reference_number,"
+            "status,version,revision_number,root_quotation_id,parent_quotation_id,"
+            "is_latest_revision,superseded_by_quotation_id,template_id,template_version,"
+            "source_type,title,project_name,reference_number,"
             "quotation_date,validity_date,currency_code,"
             "customer_type_snapshot,customer_name_snapshot,customer_business_name_snapshot,"
             "customer_contact_person_snapshot,customer_email_snapshot,customer_phone_snapshot,"
@@ -1677,6 +1226,9 @@ class SupabaseRestClient:
             "discount_type,discount_value,gross_subtotal,item_discount_total,"
             "net_before_quote_discount,quote_discount_amount,taxable_amount,"
             "tax_amount,cgst_amount,sgst_amount,igst_amount,grand_total,"
+            "requested_advance_type,requested_advance_value,requested_advance_amount,"
+            "total_received,outstanding_balance,"
+            "is_finalized,finalized_at,finalized_by,sent_at,accepted_at,rejected_at,expired_at,superseded_at,lifecycle_reason,"
             "payment_terms,terms_and_conditions,customer_notes,"
             "is_active,created_by,updated_by,created_at,updated_at"
         )
@@ -1770,6 +1322,9 @@ class SupabaseRestClient:
         status_filter: str = "active",
         quote_status: str | None = None,
         customer_id: UUID | None = None,
+        date_from: str | None = None,
+        date_to: str | None = None,
+        revision_scope: str = "all",
         sort_by: str = "quotation_date",
         sort_dir: str = "desc",
     ) -> tuple[list[dict[str, Any]], int]:
@@ -1788,6 +1343,18 @@ class SupabaseRestClient:
             params["status"] = f"eq.{quote_status}"
         if customer_id is not None:
             params["customer_id"] = f"eq.{customer_id}"
+        if revision_scope == "latest_only":
+            params["is_latest_revision"] = "eq.true"
+        date_filters: list[str] = []
+        if date_from:
+            date_filters.append(f"quotation_date.gte.{date_from}")
+        if date_to:
+            date_filters.append(f"quotation_date.lte.{date_to}")
+        if len(date_filters) == 1:
+            key, _, val = date_filters[0].partition(".")
+            params[key] = val
+        elif len(date_filters) == 2:
+            params["and"] = f"({','.join(date_filters)})"
         if search:
             safe_term = sanitize_postgrest_search(search)
             if safe_term:
@@ -1978,7 +1545,7 @@ class SupabaseRestClient:
         "show_hsn_sac,show_item_code,show_item_description,"
         "show_discount_column,show_gst_column,show_gst_breakup,show_amount_in_words,"
         "show_payment_terms,show_terms_and_conditions,show_customer_notes,"
-        "show_signature_block,show_page_numbers,show_draft_watermark,"
+        "show_signature_block,show_page_numbers,show_draft_watermark,show_advance_balance,"
         "default_payment_terms,default_terms_and_conditions,default_customer_notes,"
         "created_by,updated_by,created_at,updated_at"
     )
@@ -2125,6 +1692,478 @@ class SupabaseRestClient:
         )
         if isinstance(result, dict) and result.get("id"):
             return result
+        return None
+
+    async def upload_storage_object(
+        self,
+        object_path: str,
+        payload_bytes: bytes,
+        content_type: str,
+        access_token: str,
+        *,
+        bucket: str = "company-assets",
+    ) -> None:
+        """Upload an immutable artifact once using the caller's verified JWT."""
+        base_url, publishable_key = self._ensure_configured()
+        safe_path = quote(object_path.lstrip("/"), safe="/")
+        url = f"{base_url}/storage/v1/object/{quote(bucket, safe='')}/{safe_path}"
+        headers = {
+            "apikey": publishable_key,
+            "Authorization": f"Bearer {access_token}",
+            "Content-Type": content_type,
+            "x-upsert": "false",
+        }
+        client = self._get_shared_client()
+        try:
+            response = await client.request("POST", url, headers=headers, content=payload_bytes)
+            client.cookies.clear()
+        except httpx2.HTTPError as exc:
+            await self._discard_shared_client()
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="Failed to store finalized quotation document artifact.",
+            ) from exc
+
+        if response.status_code == status.HTTP_401_UNAUTHORIZED:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Authentication rejected by storage policy.",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+        if response.status_code == status.HTTP_403_FORBIDDEN:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Insufficient permission to upload finalized quotation document.",
+            )
+        if response.status_code >= 400:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="Upstream storage rejected finalized document upload.",
+            )
+
+    async def delete_storage_object(
+        self,
+        object_path: str,
+        access_token: str,
+        *,
+        bucket: str = "quotation-documents",
+    ) -> None:
+        """Delete an abandoned draft attempt object when permitted by strict Storage RLS."""
+        base_url, publishable_key = self._ensure_configured()
+        safe_path = quote(object_path.lstrip("/"), safe="/")
+        url = f"{base_url}/storage/v1/object/{quote(bucket, safe='')}/{safe_path}"
+        headers = {
+            "apikey": publishable_key,
+            "Authorization": f"Bearer {access_token}",
+        }
+        client = self._get_shared_client()
+        try:
+            response = await client.request("DELETE", url, headers=headers)
+            client.cookies.clear()
+        except httpx2.HTTPError as exc:
+            await self._discard_shared_client()
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="Failed to remove abandoned quotation artifact.",
+            ) from exc
+
+        if response.status_code == status.HTTP_404_NOT_FOUND:
+            return
+        if response.status_code == status.HTTP_400_BAD_REQUEST:
+            try:
+                err_payload = response.json()
+            except ValueError:
+                err_payload = {}
+            if isinstance(err_payload, dict):
+                sc = str(err_payload.get("statusCode") or "")
+                err_code = str(err_payload.get("error") or "").lower()
+                err_msg = str(err_payload.get("message") or "").lower()
+                if sc == "404" or "not_found" in err_code or "not found" in err_msg:
+                    return
+                if sc == "403" or "unauthorized" in err_code:
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail="Insufficient permission to delete storage artifact.",
+                    )
+        if response.status_code == status.HTTP_401_UNAUTHORIZED:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Authentication rejected by storage policy.",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+        if response.status_code == status.HTTP_403_FORBIDDEN:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Insufficient permission to delete storage artifact.",
+            )
+        if response.status_code >= 400:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="Upstream storage rejected abandoned artifact cleanup.",
+            )
+
+    async def transition_quotation_status_rpc(
+        self,
+        company_id: UUID,
+        quotation_id: UUID,
+        target_status: str,
+        expected_version: int,
+        reason: str | None,
+        access_token: str,
+    ) -> dict[str, Any]:
+        row = await self._request(
+            "POST",
+            "/rpc/transition_quotation_status",
+            access_token,
+            json_body={
+                "p_company_id": str(company_id),
+                "p_quotation_id": str(quotation_id),
+                "p_target_status": target_status,
+                "p_expected_version": expected_version,
+                "p_reason": reason,
+            },
+        )
+        if isinstance(row, dict) and row.get("id"):
+            return row
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Unexpected response while transitioning quotation status.",
+        )
+
+    async def create_quotation_revision_rpc(
+        self,
+        company_id: UUID,
+        quotation_id: UUID,
+        expected_version: int,
+        access_token: str,
+    ) -> dict[str, Any]:
+        result = await self._request(
+            "POST",
+            "/rpc/create_quotation_revision",
+            access_token,
+            json_body={
+                "p_company_id": str(company_id),
+                "p_quotation_id": str(quotation_id),
+                "p_expected_version": expected_version,
+            },
+        )
+        if isinstance(result, dict) and result.get("id"):
+            return result
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Unexpected response while creating quotation revision.",
+        )
+
+    async def list_quotation_revisions(
+        self,
+        company_id: UUID,
+        root_quotation_id: UUID,
+        access_token: str,
+    ) -> list[dict[str, Any]]:
+        rows = await self._request(
+            "GET",
+            "/quotations",
+            access_token,
+            params={
+                "company_id": f"eq.{company_id}",
+                "root_quotation_id": f"eq.{root_quotation_id}",
+                "select": (
+                    "id,quotation_number,revision_number,status,is_latest_revision,"
+                    "is_finalized,is_active,grand_total,total_received,outstanding_balance,"
+                    "currency_code,quotation_date,created_at,finalized_at"
+                ),
+                "order": "revision_number.desc",
+            },
+        )
+        return rows if isinstance(rows, list) else []
+
+    async def list_quotation_payments(
+        self,
+        company_id: UUID,
+        quotation_id: UUID,
+        access_token: str,
+        *,
+        include_notes: bool = True,
+    ) -> list[dict[str, Any]]:
+        cols = (
+            "id,company_id,quotation_id,entry_type,reversed_payment_id,amount,payment_date,"
+            "payment_category,payment_method,reference_number,recorded_by,created_at"
+        )
+        if include_notes:
+            cols += ",note_entry:quotation_payment_notes(notes)"
+        rows = await self._request(
+            "GET",
+            "/quotation_payments",
+            access_token,
+            params={
+                "company_id": f"eq.{company_id}",
+                "quotation_id": f"eq.{quotation_id}",
+                "select": cols,
+                "order": "payment_date.desc,created_at.desc,id.desc",
+            },
+        )
+        if not isinstance(rows, list):
+            return []
+        normalized: list[dict[str, Any]] = []
+        for raw in rows:
+            if not isinstance(raw, dict):
+                continue
+            item = dict(raw)
+            note_obj = item.pop("note_entry", None)
+            if include_notes:
+                if isinstance(note_obj, dict):
+                    item["notes"] = note_obj.get("notes")
+                elif isinstance(note_obj, list) and note_obj and isinstance(note_obj[0], dict):
+                    item["notes"] = note_obj[0].get("notes")
+                else:
+                    item.setdefault("notes", None)
+            else:
+                item.pop("notes", None)
+            normalized.append(item)
+        return normalized
+
+    async def record_quotation_payment_rpc(
+        self,
+        company_id: UUID,
+        quotation_id: UUID,
+        amount: str,
+        payment_date: str | None,
+        payment_category: str,
+        payment_method: str,
+        idempotency_key: str,
+        reference_number: str | None,
+        notes: str | None,
+        access_token: str,
+    ) -> dict[str, Any]:
+        result = await self._request(
+            "POST",
+            "/rpc/record_quotation_payment",
+            access_token,
+            json_body={
+                "p_company_id": str(company_id),
+                "p_quotation_id": str(quotation_id),
+                "p_amount": amount,
+                "p_payment_date": payment_date,
+                "p_payment_category": payment_category,
+                "p_payment_method": payment_method,
+                "p_idempotency_key": idempotency_key,
+                "p_reference_number": reference_number,
+                "p_notes": notes,
+            },
+        )
+        if isinstance(result, dict) and "quotation_id" in result:
+            return result
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Unexpected response while recording quotation payment.",
+        )
+
+    async def reverse_quotation_payment_rpc(
+        self,
+        company_id: UUID,
+        quotation_id: UUID,
+        payment_id: UUID,
+        idempotency_key: str,
+        reason: str | None,
+        access_token: str,
+    ) -> dict[str, Any]:
+        result = await self._request(
+            "POST",
+            "/rpc/reverse_quotation_payment",
+            access_token,
+            json_body={
+                "p_company_id": str(company_id),
+                "p_quotation_id": str(quotation_id),
+                "p_payment_id": str(payment_id),
+                "p_idempotency_key": idempotency_key,
+                "p_reason": reason,
+            },
+        )
+        if isinstance(result, dict) and "quotation_id" in result:
+            return result
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Unexpected response while reversing quotation payment.",
+        )
+
+    async def list_quotation_activity(
+        self,
+        company_id: UUID,
+        quotation_id: UUID,
+        access_token: str,
+    ) -> list[dict[str, Any]]:
+        rows = await self._request(
+            "GET",
+            "/quotation_activity_events",
+            access_token,
+            params={
+                "company_id": f"eq.{company_id}",
+                "quotation_id": f"eq.{quotation_id}",
+                "select": "id,company_id,quotation_id,event_type,actor_user_id,metadata,created_at",
+                "order": "created_at.desc,id.desc",
+                "limit": "100",
+            },
+        )
+        return rows if isinstance(rows, list) else []
+
+    async def get_quotation_dashboard_metrics_rpc(
+        self,
+        company_id: UUID,
+        access_token: str,
+    ) -> dict[str, Any]:
+        result = await self._request(
+            "POST",
+            "/rpc/get_quotation_dashboard_metrics",
+            access_token,
+            json_body={"p_company_id": str(company_id)},
+        )
+        if isinstance(result, dict) and "counts" in result:
+            return result
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Unexpected response while loading quotation dashboard metrics.",
+        )
+
+    async def begin_quotation_finalization_attempt_rpc(
+        self,
+        *,
+        company_id: UUID,
+        quotation_id: UUID,
+        expected_version: int,
+        attempt_id: UUID,
+        pdf_storage_path: str,
+        docx_storage_path: str,
+        expires_at_epoch: int,
+        key_id: str,
+        attempt_hmac: str,
+        access_token: str,
+    ) -> dict[str, Any]:
+        result = await self._request(
+            "POST",
+            "/rpc/begin_quotation_finalization_attempt",
+            access_token,
+            json_body={
+                "p_company_id": str(company_id),
+                "p_quotation_id": str(quotation_id),
+                "p_expected_version": expected_version,
+                "p_attempt_id": str(attempt_id),
+                "p_pdf_storage_path": pdf_storage_path,
+                "p_docx_storage_path": docx_storage_path,
+                "p_expires_at_epoch": expires_at_epoch,
+                "p_key_id": key_id,
+                "p_attempt_hmac": attempt_hmac,
+            },
+        )
+        if isinstance(result, dict) and result.get("attempt_id"):
+            return result
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Unexpected response while starting finalization attempt.",
+        )
+
+    async def abandon_quotation_finalization_attempt_rpc(
+        self,
+        *,
+        company_id: UUID,
+        quotation_id: UUID,
+        attempt_id: UUID,
+        status_value: str,
+        access_token: str,
+    ) -> dict[str, Any]:
+        result = await self._request(
+            "POST",
+            "/rpc/abandon_quotation_finalization_attempt",
+            access_token,
+            json_body={
+                "p_company_id": str(company_id),
+                "p_quotation_id": str(quotation_id),
+                "p_attempt_id": str(attempt_id),
+                "p_status": status_value,
+            },
+        )
+        return result if isinstance(result, dict) else {}
+
+    async def list_cleanable_finalization_attempts_rpc(
+        self,
+        *,
+        company_id: UUID,
+        quotation_id: UUID,
+        access_token: str,
+    ) -> list[dict[str, Any]]:
+        result = await self._request(
+            "POST",
+            "/rpc/list_cleanable_finalization_attempts",
+            access_token,
+            json_body={
+                "p_company_id": str(company_id),
+                "p_quotation_id": str(quotation_id),
+            },
+        )
+        return result if isinstance(result, list) else []
+
+    async def mark_finalization_attempt_cleaned_rpc(
+        self,
+        *,
+        company_id: UUID,
+        quotation_id: UUID,
+        attempt_id: UUID,
+        access_token: str,
+    ) -> dict[str, Any]:
+        result = await self._request(
+            "POST",
+            "/rpc/mark_finalization_attempt_cleaned",
+            access_token,
+            json_body={
+                "p_company_id": str(company_id),
+                "p_quotation_id": str(quotation_id),
+                "p_attempt_id": str(attempt_id),
+            },
+        )
+        return result if isinstance(result, dict) else {}
+
+    async def finalize_and_issue_quotation_rpc(
+        self,
+        payload: dict[str, Any],
+        access_token: str,
+    ) -> dict[str, Any]:
+        result = await self._request(
+            "POST",
+            "/rpc/finalize_and_issue_quotation",
+            access_token,
+            json_body=payload,
+        )
+        if isinstance(result, dict) and result.get("id"):
+            return result
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Unexpected response while finalizing quotation.",
+        )
+
+    async def get_quotation_document_snapshot(
+        self,
+        company_id: UUID,
+        quotation_id: UUID,
+        access_token: str,
+    ) -> dict[str, Any] | None:
+        rows = await self._request(
+            "GET",
+            "/quotation_document_snapshots",
+            access_token,
+            params={
+                "company_id": f"eq.{company_id}",
+                "quotation_id": f"eq.{quotation_id}",
+                "select": (
+                    "id,company_id,quotation_id,quotation_version,revision_number,quotation_number,"
+                    "snapshot_payload,template_snapshot,company_snapshot,customer_snapshot,"
+                    "advance_balance_snapshot,document_generator_version,"
+                    "pdf_storage_path,pdf_sha256,pdf_size_bytes,"
+                    "docx_storage_path,docx_sha256,docx_size_bytes,finalized_at,finalized_by"
+                ),
+                "limit": "1",
+            },
+        )
+        if isinstance(rows, list) and rows:
+            return rows[0]
         return None
 
 

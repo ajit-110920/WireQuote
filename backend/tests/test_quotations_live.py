@@ -12,6 +12,7 @@ import pytest
 
 from app.core.config import Settings, get_settings
 from app.main import create_app
+from tests.live_auth_cache import sign_in_cached
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 ENV_E2E_PATH = REPO_ROOT / "frontend" / ".env.e2e"
@@ -56,19 +57,7 @@ def _get_live_context() -> tuple[Settings, dict[str, str]] | None:
 def _supabase_sign_in(
     http: httpx2.Client, settings: Settings, email: str, password: str
 ) -> tuple[str, str]:
-    assert settings.normalized_supabase_url and settings.supabase_publishable_key
-    resp = http.post(
-        f"{settings.normalized_supabase_url}/auth/v1/token",
-        params={"grant_type": "password"},
-        headers={
-            "apikey": settings.supabase_publishable_key,
-            "Content-Type": "application/json",
-        },
-        json={"email": email, "password": password},
-    )
-    assert resp.status_code == 200
-    data = resp.json()
-    return str(data["access_token"]), str(data["user"]["id"])
+    return sign_in_cached(http, settings, email, password)
 
 
 def _rest_headers(

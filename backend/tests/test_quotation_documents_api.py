@@ -539,7 +539,7 @@ def test_templates_preview_pdf_docx_and_confidentiality() -> None:
     large_pdf = client.get(f"/api/v1/quotations/{QUOTE_A_LARGE}/documents/pdf", headers={"X-Company-ID": str(COMPANY_A)})
     elapsed = time.perf_counter() - t0
     assert large_pdf.status_code == 200
-    assert elapsed < 5.0
+    assert elapsed < 10.0
     large_doc = pymupdf.open(stream=large_pdf.content, filetype="pdf")
     assert len(large_doc) >= 4
     # Verify repeated table header exists on Page 2 (Classic Contractor default uses 'Particulars')

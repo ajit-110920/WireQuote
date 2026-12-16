@@ -63,6 +63,7 @@ TaxTreatment = Literal["taxable", "zero_rated", "exempt"]
 GstPricingMode = Literal["exclusive", "inclusive"]
 TaxMode = Literal["auto", "cgst_sgst", "igst"]
 ResolvedTaxSupply = Literal["cgst_sgst", "igst", "unassigned"]
+RequestedAdvanceType = Literal["none", "fixed", "percentage"]
 
 
 def round2(value: Decimal) -> Decimal:
@@ -128,7 +129,38 @@ class QuotationCalculationResult:
     sgst_amount: Decimal
     igst_amount: Decimal
     grand_total: Decimal
-    items: tuple[CalculatedLineResult, ...]
+    requested_advance_type: RequestedAdvanceType = "none"
+    requested_advance_value: Decimal = DECIMAL_ZERO
+    requested_advance_amount: Decimal = DECIMAL_ZERO
+    items: tuple[CalculatedLineResult, ...] = ()
+
+
+def calculate_requested_advance(
+    grand_total: Decimal,
+    advance_type: RequestedAdvanceType,
+    advance_value: Decimal,
+) -> tuple[Decimal, Decimal]:
+    """Authoritatively validate and calculate requested advance value and amount."""
+    try:
+        parsed_val = round2(advance_value)
+    except (InvalidOperation, ValueError) as exc:
+        raise ValueError("Invalid requested advance value.") from exc
+
+    if parsed_val < DECIMAL_ZERO:
+        raise ValueError("Requested advance value cannot be negative.")
+
+    if advance_type == "none":
+        return DECIMAL_ZERO, DECIMAL_ZERO
+
+    if advance_type == "fixed":
+        if parsed_val > grand_total:
+            raise ValueError("Requested advance fixed amount cannot exceed quotation grand total.")
+        return parsed_val, parsed_val
+
+    if parsed_val > DECIMAL_HUNDRED:
+        raise ValueError("Requested advance percentage cannot exceed 100%.")
+    computed = round2((grand_total * parsed_val) / DECIMAL_HUNDRED)
+    return parsed_val, computed
 
 
 def resolve_tax_supply(
@@ -210,6 +242,8 @@ def calculate_quotation_totals(
     place_of_supply_state: str | None,
     quote_discount_type: DiscountType,
     quote_discount_value: Decimal,
+    requested_advance_type: RequestedAdvanceType = "none",
+    requested_advance_value: Decimal = DECIMAL_ZERO,
 ) -> QuotationCalculationResult:
     """Compute authoritative quotation totals from line inputs and tax/discount rules."""
     resolved_supply = resolve_tax_supply(tax_mode, company_state, place_of_supply_state)
@@ -383,6 +417,12 @@ def calculate_quotation_totals(
         sgst_amount = DECIMAL_ZERO
         igst_amount = DECIMAL_ZERO
 
+    norm_adv_val, norm_adv_amount = calculate_requested_advance(
+        grand_total,
+        requested_advance_type,
+        requested_advance_value,
+    )
+
     return QuotationCalculationResult(
         gst_pricing_mode=gst_pricing_mode,
         tax_mode=tax_mode,
@@ -399,6 +439,9 @@ def calculate_quotation_totals(
         sgst_amount=sgst_amount,
         igst_amount=igst_amount,
         grand_total=grand_total,
+        requested_advance_type=requested_advance_type,
+        requested_advance_value=norm_adv_val,
+        requested_advance_amount=norm_adv_amount,
         items=tuple(calculated_items),
     )
 

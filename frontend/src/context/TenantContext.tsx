@@ -255,24 +255,6 @@ export function TenantProvider({
     return null
   }, [activeCompanyId, activeLogoPath, logoState])
 
-  const selectCompany = useCallback(
-    (companyId: string) => {
-      if (!userId) {
-        return
-      }
-      const allowed = memberships.some((m) => m.company_id === companyId)
-      if (!allowed) {
-        return
-      }
-      setErrorState(null)
-      setFetchedCompany(null)
-      setLogoState(null)
-      setSelectedByUser({ userId, companyId })
-      writeStoredCompanyId(userId, companyId)
-    },
-    [userId, memberships],
-  )
-
   const refreshCompany = useCallback(async () => {
     if (!accessToken || !activeCompanyId || !requestKey) {
       return
@@ -306,6 +288,32 @@ export function TenantProvider({
       setManualLoading(false)
     }
   }, [accessToken, activeCompanyId, requestKey, client])
+
+  const selectCompany = useCallback(
+    (companyId: string) => {
+      if (!userId) {
+        return
+      }
+      const allowed = memberships.some((m) => m.company_id === companyId)
+      if (!allowed) {
+        return
+      }
+      if (companyId === activeCompanyId) {
+        writeStoredCompanyId(userId, companyId)
+        if (companyError) {
+          void refreshCompany()
+        }
+        return
+      }
+      setErrorState(null)
+      setFetchedCompany(null)
+      setLoadedKey(null)
+      setLogoState(null)
+      setSelectedByUser({ userId, companyId })
+      writeStoredCompanyId(userId, companyId)
+    },
+    [userId, memberships, activeCompanyId, companyError, refreshCompany],
+  )
 
   const createAndSelectCompany = useCallback(
     async (payload: CompanyCreatePayload): Promise<CompanyResponse> => {

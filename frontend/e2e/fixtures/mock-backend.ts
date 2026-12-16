@@ -13,6 +13,7 @@ interface MockCompany {
   currency_code: string
   default_tax_rate: number
   quote_prefix: string
+  timezone?: string
   terms_and_conditions: string | null
   logo_path: string | null
   created_by: string
@@ -144,6 +145,18 @@ export interface MockQuotation {
   sequence_number: number
   status: string
   version: number
+  revision_number: number
+  root_quotation_id: string
+  parent_quotation_id: string | null
+  superseded_by_quotation_id: string | null
+  is_latest_revision: boolean
+  is_finalized: boolean
+  finalized_at: string | null
+  requested_advance_type: 'none' | 'percentage' | 'fixed'
+  requested_advance_value: string
+  requested_advance_amount: string
+  total_received: string
+  outstanding_balance: string
   template_id?: string | null
   title: string
   project_name: string | null
@@ -220,6 +233,7 @@ export interface MockDocumentTemplate {
   show_discount_column: boolean
   show_gst_column: boolean
   show_gst_breakup: boolean
+  show_advance_balance: boolean
   show_amount_in_words: boolean
   show_payment_terms: boolean
   show_terms_and_conditions: boolean
@@ -291,6 +305,23 @@ export async function installMockBackend(
   let serviceCategorySeq = 0
   let serviceSeq = 0
   let quotationSeq = 0
+  let paymentSeq = 0
+  const quotationPayments = new Map<string, Array<Record<string, unknown>>>()
+  const quotationActivity = new Map<string, Array<Record<string, unknown>>>()
+  const quotationSnapshots = new Map<string, { summary: Record<string, unknown>; doc: Record<string, unknown>; pdf: Buffer; docx: Buffer }>()
+  const logActivity = (cid: string, qid: string, eventType: string, meta: Record<string, unknown> = {}) => {
+    const arr = quotationActivity.get(qid) ?? []
+    arr.unshift({
+      id: `act-${qid.slice(-6)}-${arr.length + 1}`,
+      company_id: cid,
+      quotation_id: qid,
+      event_type: eventType,
+      actor_user_id: userId,
+      metadata: meta,
+      created_at: new Date().toISOString(),
+    })
+    quotationActivity.set(qid, arr)
+  }
 
   const state: MockBackendState = {
     userId,
@@ -523,6 +554,7 @@ export async function installMockBackend(
         currency_code: String(payload.currency_code ?? 'USD').toUpperCase(),
         default_tax_rate: Number(payload.default_tax_rate ?? 0),
         quote_prefix: String(payload.quote_prefix ?? 'WQ-'),
+        timezone: String(payload.timezone ?? 'Asia/Kolkata'),
         terms_and_conditions:
           (payload.terms_and_conditions as string | null) ?? null,
         logo_path: null,
@@ -564,6 +596,7 @@ export async function installMockBackend(
       if (request.method() === 'GET') {
         await fulfillJson(route, 200, {
           ...company,
+          timezone: company.timezone ?? 'Asia/Kolkata',
           current_role: membership.role,
         })
         return
@@ -1907,12 +1940,24 @@ export async function installMockBackend(
           resolvedSupply === 'cgst_sgst' ? Math.round((taxTotal / 2) * 100) / 100 : 0
         const sgst = resolvedSupply === 'cgst_sgst' ? taxTotal - cgst : 0
         const igst = resolvedSupply === 'igst' ? taxTotal : 0
+        const grandTotal = taxableTotal + taxTotal
+        const advType = (body.requested_advance_type as 'none' | 'percentage' | 'fixed') ?? 'none'
+        const advVal = Number(body.requested_advance_value ?? 0)
+        const advAmt =
+          advType === 'percentage'
+            ? Math.round(grandTotal * (advVal / 100) * 100) / 100
+            : advType === 'fixed'
+              ? Math.min(grandTotal, Math.round(advVal * 100) / 100)
+              : 0
         return {
           gst_pricing_mode: pricingMode,
           tax_mode: taxMode,
           resolved_tax_supply: resolvedSupply,
           discount_type: qdType as 'none' | 'percentage' | 'fixed',
           discount_value: qdVal.toFixed(2),
+          requested_advance_type: advType,
+          requested_advance_value: advVal.toFixed(2),
+          requested_advance_amount: advAmt.toFixed(2),
           gross_subtotal: grossSub.toFixed(2),
           item_discount_total: itemDisc.toFixed(2),
           net_before_quote_discount: netSub.toFixed(2),
@@ -1922,9 +1967,68 @@ export async function installMockBackend(
           cgst_amount: cgst.toFixed(2),
           sgst_amount: sgst.toFixed(2),
           igst_amount: igst.toFixed(2),
-          grand_total: (taxableTotal + taxTotal).toFixed(2),
+          grand_total: grandTotal.toFixed(2),
           items: itemsOut,
         }
+      }
+
+      if (pathname === '/api/v1/quotations/dashboard-metrics' && request.method() === 'GET') {
+        const companyQuotes = state.quotations.filter(
+          (q) => q.company_id === companyId && q.is_active && q.status !== 'superseded',
+        )
+        const ccy = company.currency_code || 'INR'
+        const quoted = companyQuotes.filter((q) => ['sent', 'accepted', 'rejected', 'expired'].includes(q.status))
+        const accepted = companyQuotes.filter((q) => q.status === 'accepted')
+        const drafts = companyQuotes.filter((q) => q.status === 'draft')
+        const sent = companyQuotes.filter((q) => q.status === 'sent')
+        const sumField = (arr: MockQuotation[], f: 'grand_total' | 'total_received' | 'outstanding_balance') =>
+          arr.reduce((acc, q) => acc + Number(q[f] ?? 0), 0).toFixed(2)
+        await fulfillJson(route, 200, {
+          business_date: new Date().toISOString().slice(0, 10),
+          counts: {
+            total_quotations: companyQuotes.length,
+            draft_count: drafts.length,
+            sent_count: sent.length,
+            accepted_count: accepted.length,
+            rejected_count: companyQuotes.filter((q) => q.status === 'rejected').length,
+            expired_count: companyQuotes.filter((q) => q.status === 'expired').length,
+            overdue_sent_count: 0,
+            superseded_count: state.quotations.filter((q) => q.company_id === companyId && q.status === 'superseded').length,
+            archived_count: state.quotations.filter((q) => q.company_id === companyId && !q.is_active).length,
+            acceptance_rate_pct: quoted.length > 0 ? ((accepted.length / quoted.length) * 100).toFixed(1) : null,
+          },
+          currency_metrics: companyQuotes.length > 0
+            ? [
+                {
+                  currency_code: ccy,
+                  quoted_count: quoted.length,
+                  quoted_value: sumField(quoted, 'grand_total'),
+                  draft_value: sumField(drafts, 'grand_total'),
+                  accepted_count: accepted.length,
+                  accepted_value: sumField(accepted, 'grand_total'),
+                  total_received: sumField(companyQuotes, 'total_received'),
+                  outstanding_balance: sumField([...sent, ...accepted], 'outstanding_balance'),
+                },
+              ]
+            : [],
+          monthly_trends: [],
+          recent_quotations: companyQuotes.slice(0, 5).map((q) => ({
+            id: q.id,
+            quotation_number: q.quotation_number,
+            revision_number: q.revision_number,
+            title: q.title,
+            customer_name: q.customer_name_snapshot,
+            status: q.status,
+            quotation_date: q.quotation_date,
+            validity_date: q.validity_date,
+            currency_code: q.currency_code,
+            grand_total: q.grand_total,
+            total_received: q.total_received,
+            outstanding_balance: q.outstanding_balance,
+          })),
+          recent_activity: [],
+        })
+        return
       }
 
       if (pathname === '/api/v1/quotations/numbering') {
@@ -1976,11 +2080,15 @@ export async function installMockBackend(
 
       if (pathname === '/api/v1/quotations' && request.method() === 'GET') {
         const st = url.searchParams.get('status') ?? 'active'
+        const qSt = url.searchParams.get('quote_status') ?? ''
+        const revScope = url.searchParams.get('revision_scope') ?? 'all'
         const search = (url.searchParams.get('search') ?? '').trim().toLowerCase()
         const filtered = state.quotations.filter((q) => {
           if (q.company_id !== companyId) return false
           if (st === 'active' && !q.is_active) return false
           if (st === 'archived' && q.is_active) return false
+          if (qSt && q.status !== qSt) return false
+          if (revScope === 'latest_only' && !q.is_latest_revision) return false
           if (search) {
             const hay = `${q.quotation_number} ${q.title} ${q.customer_name_snapshot}`.toLowerCase()
             if (!hay.includes(search)) return false
@@ -2046,6 +2154,13 @@ export async function installMockBackend(
           sequence_number: seqNum,
           status: 'draft',
           version: 1,
+          revision_number: 1,
+          root_quotation_id: qid,
+          parent_quotation_id: null,
+          superseded_by_quotation_id: null,
+          is_latest_revision: true,
+          is_finalized: false,
+          finalized_at: null,
           title: String(body.title ?? ''),
           project_name: (body.project_name as string | null) ?? null,
           reference_number: (body.reference_number as string | null) ?? null,
@@ -2059,6 +2174,8 @@ export async function installMockBackend(
           company_state: (body.company_state as string | null) ?? null,
           place_of_supply_state: (body.place_of_supply_state as string | null) ?? cust.state,
           ...calc,
+          total_received: '0.00',
+          outstanding_balance: calc.grand_total,
           payment_terms: (body.payment_terms as string | null) ?? null,
           terms_and_conditions: (body.terms_and_conditions as string | null) ?? company.terms_and_conditions,
           customer_notes: (body.customer_notes as string | null) ?? null,
@@ -2072,6 +2189,7 @@ export async function installMockBackend(
           updated_at: now,
         }
         state.quotations.push(created)
+        logActivity(companyId, qid, 'quotation_created')
         const resp = isEditor ? created : { ...created, internal_notes: undefined }
         await fulfillJson(route, 201, resp)
         return
@@ -2102,6 +2220,10 @@ export async function installMockBackend(
           return
         }
         const body = request.postDataJSON() as Record<string, unknown>
+        if (state.quotations[idx].is_finalized || state.quotations[idx].status !== 'draft') {
+          await fulfillJson(route, 409, { detail: 'Issued quotations are immutable.' })
+          return
+        }
         if (Number(body.expected_version) !== state.quotations[idx].version) {
           await fulfillJson(route, 409, {
             detail: 'This quotation was modified by another session. Reload before saving.',
@@ -2117,6 +2239,7 @@ export async function installMockBackend(
           company_state: (body.company_state as string | null) ?? null,
           place_of_supply_state: (body.place_of_supply_state as string | null) ?? null,
           ...calc,
+          outstanding_balance: (Number(calc.grand_total) - Number(state.quotations[idx].total_received)).toFixed(2),
           internal_notes: (body.internal_notes as string | null) ?? null,
           items: ((body.items as Array<Record<string, unknown>>) ?? []).map((it, i) => ({
             id: `qit-${idx}-${i}`,
@@ -2189,6 +2312,7 @@ export async function installMockBackend(
             show_discount_column: layout_key !== 'classic_contractor',
             show_gst_column: layout_key !== 'classic_contractor',
             show_gst_breakup: true,
+            show_advance_balance: true,
             show_amount_in_words: true,
             show_payment_terms: true,
             show_terms_and_conditions: true,
@@ -2243,7 +2367,436 @@ export async function installMockBackend(
         return
       }
 
+      if (action === 'finalize' && request.method() === 'POST') {
+        if (!isEditor) {
+          await fulfillJson(route, 403, { detail: 'Editor required.' })
+          return
+        }
+        const q = state.quotations[idx]
+        const cidTemplates = ensureCompanyTemplates(companyId)
+        const tpl = cidTemplates.find((t) => t.id === q.template_id) ?? cidTemplates[0]
+        q.status = 'sent'
+        q.is_finalized = true
+        q.finalized_at = new Date().toISOString()
+        q.version += 1
+        const snapDoc = {
+          quotation_id: q.id,
+          quotation_number: q.quotation_number,
+          financial_year: q.financial_year,
+          status: 'sent',
+          is_active: q.is_active,
+          is_draft: false,
+          is_finalized: true,
+          finalized_at: q.finalized_at,
+          document_mode: 'finalized_snapshot',
+          version: q.version,
+          revision_number: q.revision_number,
+          title: q.title,
+          project_name: q.project_name,
+          reference_number: q.reference_number,
+          quotation_date: q.quotation_date,
+          validity_date: q.validity_date,
+          currency_code: q.currency_code,
+          company_state: q.company_state,
+          place_of_supply_state: q.place_of_supply_state,
+          gst_pricing_mode: q.gst_pricing_mode,
+          tax_mode: q.tax_mode,
+          resolved_tax_supply: q.resolved_tax_supply,
+          discount_type: q.discount_type,
+          discount_value: q.discount_value,
+          gross_subtotal: q.gross_subtotal,
+          item_discount_total: q.item_discount_total,
+          net_before_quote_discount: q.net_before_quote_discount,
+          quote_discount_amount: q.quote_discount_amount,
+          taxable_amount: q.taxable_amount,
+          tax_amount: q.tax_amount,
+          cgst_amount: q.cgst_amount,
+          sgst_amount: q.sgst_amount,
+          igst_amount: q.igst_amount,
+          grand_total: q.grand_total,
+          requested_advance_type: q.requested_advance_type,
+          requested_advance_value: q.requested_advance_value,
+          requested_advance_amount: q.requested_advance_amount,
+          total_received: q.total_received,
+          outstanding_balance: q.outstanding_balance,
+          amount_in_words: `Rupees ${q.grand_total} Only`,
+          payment_terms: q.payment_terms,
+          terms_and_conditions: q.terms_and_conditions,
+          customer_notes: q.customer_notes,
+          non_invoice_notice: 'This document is a Commercial Quotation and not a Tax Invoice.',
+          company: { ...company },
+          customer: { id: q.customer_id, customer_type: q.customer_type_snapshot, name: q.customer_name_snapshot, business_name: q.customer_business_name_snapshot },
+          sections: q.sections,
+          items: q.items.map((it, i) => ({ serial_number: i + 1, ...it })),
+          template: tpl,
+        }
+        const pdf = Buffer.from(`%PDF-1.4\n% FROZEN ${q.quotation_number} ${company.name} ${q.grand_total}\n%%EOF\n`, 'utf-8')
+        const docx = Buffer.from(`PK\x03\x04FROZEN ${q.quotation_number} ${company.name}`, 'utf-8')
+        quotationSnapshots.set(q.id, {
+          summary: {
+            id: `snap-${q.id}`,
+            quotation_id: q.id,
+            quotation_version: q.version,
+            revision_number: q.revision_number,
+            quotation_number: q.quotation_number,
+            document_generator_version: '3.6.0',
+            pdf_sha256: 'a'.repeat(64),
+            pdf_size_bytes: pdf.length,
+            docx_sha256: 'b'.repeat(64),
+            docx_size_bytes: docx.length,
+            finalized_at: q.finalized_at,
+            finalized_by: userId,
+          },
+          doc: snapDoc,
+          pdf,
+          docx,
+        })
+        logActivity(companyId, q.id, 'quotation_finalized')
+        logActivity(companyId, q.id, 'quotation_sent')
+        await fulfillJson(route, 200, q)
+        return
+      }
+
+      if (action === 'transition' && request.method() === 'POST') {
+        const body = request.postDataJSON() as { target_status: string }
+        if (['accepted', 'rejected'].includes(body.target_status) && !isAdmin) {
+          await fulfillJson(route, 403, { detail: 'Only owners/admins may accept or reject.' })
+          return
+        }
+        const q = state.quotations[idx]
+        q.status = body.target_status
+        q.version += 1
+        logActivity(companyId, q.id, `quotation_${body.target_status}`)
+        await fulfillJson(route, 200, q)
+        return
+      }
+
+      if (action === 'revisions' && request.method() === 'GET') {
+        const q = state.quotations[idx]
+        const family = state.quotations
+          .filter((r) => r.company_id === companyId && r.root_quotation_id === q.root_quotation_id)
+          .sort((a, b) => b.revision_number - a.revision_number)
+        await fulfillJson(route, 200, { root_quotation_id: q.root_quotation_id, items: family })
+        return
+      }
+
+      if (action === 'revisions' && request.method() === 'POST') {
+        if (!isEditor) {
+          await fulfillJson(route, 403, { detail: 'Editor required.' })
+          return
+        }
+        const src = state.quotations[idx]
+        const nextRev = src.revision_number + 1
+        const baseNum = src.quotation_number.split('-R')[0]
+        src.is_latest_revision = false
+        if (src.status !== 'accepted') {
+          src.status = 'superseded'
+        }
+        src.version += 1
+        quotationSeq += 1
+        const revId = `ffffffff-0000-0000-0000-${String(quotationSeq).padStart(12, '0')}`
+        const revQuote: MockQuotation = {
+          ...src,
+          id: revId,
+          quotation_number: `${baseNum}-R${nextRev}`,
+          status: 'draft',
+          version: 1,
+          revision_number: nextRev,
+          parent_quotation_id: src.id,
+          superseded_by_quotation_id: null,
+          is_latest_revision: true,
+          is_finalized: false,
+          finalized_at: null,
+          total_received: '0.00',
+          outstanding_balance: src.grand_total,
+          updated_at: new Date().toISOString(),
+        }
+        state.quotations.push(revQuote)
+        logActivity(companyId, revId, 'revision_created')
+        await fulfillJson(route, 201, revQuote)
+        return
+      }
+
+      if (action === 'duplicate' && request.method() === 'POST') {
+        if (!isEditor) {
+          await fulfillJson(route, 403, { detail: 'Editor required.' })
+          return
+        }
+        const src = state.quotations[idx]
+        const body = request.postDataJSON() as Record<string, unknown>
+        const cfg = getNumCfg()
+        const seqKey = `${companyId}:FY`
+        const seqNum = Math.max((state.quotationSequences.get(seqKey) ?? 0) + 1, cfg.starting_number)
+        state.quotationSequences.set(seqKey, seqNum)
+        const fyPart = cfg.use_financial_year ? `26-27${cfg.separator || '-'}` : ''
+        const qnum = `${cfg.prefix}${fyPart}${String(seqNum).padStart(cfg.sequence_padding, '0')}`
+        quotationSeq += 1
+        const dupId = `ffffffff-0000-0000-0000-${String(quotationSeq).padStart(12, '0')}`
+        const dup: MockQuotation = {
+          ...src,
+          id: dupId,
+          quotation_number: qnum,
+          sequence_number: seqNum,
+          title: String(body.title || `${src.title} (Copy)`),
+          status: 'draft',
+          version: 1,
+          revision_number: 1,
+          root_quotation_id: dupId,
+          parent_quotation_id: null,
+          superseded_by_quotation_id: null,
+          is_latest_revision: true,
+          is_finalized: false,
+          finalized_at: null,
+          total_received: '0.00',
+          outstanding_balance: src.grand_total,
+          updated_at: new Date().toISOString(),
+        }
+        state.quotations.push(dup)
+        logActivity(companyId, dupId, 'quotation_created')
+        logActivity(companyId, dupId, 'quotation_duplicated')
+        await fulfillJson(route, 201, dup)
+        return
+      }
+
+      if (action === 'payments' && parts[7] === 'reverse' && request.method() === 'POST') {
+        if (!isAdmin) {
+          await fulfillJson(route, 403, { detail: 'Admin required.' })
+          return
+        }
+        const pid = parts[6]
+        const q = state.quotations[idx]
+        const list = quotationPayments.get(q.id) ?? []
+        const target = list.find((p) => p.id === pid && p.entry_type === 'payment')
+        if (!target) {
+          await fulfillJson(route, 404, { detail: 'Payment not found.' })
+          return
+        }
+        const amt = Number(target.amount)
+        q.total_received = Math.max(0, Number(q.total_received) - amt).toFixed(2)
+        q.outstanding_balance = (Number(q.grand_total) - Number(q.total_received)).toFixed(2)
+        paymentSeq += 1
+        const revId = `pay-${paymentSeq}`
+        list.unshift({
+          id: revId,
+          company_id: companyId,
+          quotation_id: q.id,
+          entry_type: 'reversal',
+          reversed_payment_id: pid,
+          amount: amt.toFixed(2),
+          payment_date: new Date().toISOString().slice(0, 10),
+          payment_category: target.payment_category,
+          payment_method: target.payment_method,
+          reference_number: null,
+          notes: 'Reversed',
+          recorded_by: userId,
+          created_at: new Date().toISOString(),
+        })
+        quotationPayments.set(q.id, list)
+        logActivity(companyId, q.id, 'payment_reversed')
+        await fulfillJson(route, 201, {
+          quotation_id: q.id,
+          reversal_id: revId,
+          reversed_payment_id: pid,
+          total_received: q.total_received,
+          outstanding_balance: q.outstanding_balance,
+          idempotent_replay: false,
+        })
+        return
+      }
+
+      if (action === 'payments' && request.method() === 'GET') {
+        const q = state.quotations[idx]
+        const list = quotationPayments.get(q.id) ?? []
+        const safe = isEditor ? list : list.map(({ notes: _n, ...rest }) => rest)
+        await fulfillJson(route, 200, {
+          quotation_id: q.id,
+          grand_total: q.grand_total,
+          requested_advance_amount: q.requested_advance_amount,
+          total_received: q.total_received,
+          outstanding_balance: q.outstanding_balance,
+          items: safe,
+        })
+        return
+      }
+
+      if (action === 'payments' && request.method() === 'POST') {
+        if (!isAdmin) {
+          await fulfillJson(route, 403, { detail: 'Admin required.' })
+          return
+        }
+        const q = state.quotations[idx]
+        const body = request.postDataJSON() as Record<string, unknown>
+        const amt = Number(body.amount ?? 0)
+        if (amt > Number(q.outstanding_balance)) {
+          await fulfillJson(route, 422, { detail: 'Payment exceeds outstanding balance.' })
+          return
+        }
+        q.total_received = (Number(q.total_received) + amt).toFixed(2)
+        q.outstanding_balance = (Number(q.grand_total) - Number(q.total_received)).toFixed(2)
+        paymentSeq += 1
+        const pid = `pay-${paymentSeq}`
+        const list = quotationPayments.get(q.id) ?? []
+        list.unshift({
+          id: pid,
+          company_id: companyId,
+          quotation_id: q.id,
+          entry_type: 'payment',
+          reversed_payment_id: null,
+          amount: amt.toFixed(2),
+          payment_date: String(body.payment_date || new Date().toISOString().slice(0, 10)),
+          payment_category: String(body.payment_category || 'advance'),
+          payment_method: String(body.payment_method || 'bank_transfer'),
+          reference_number: (body.reference_number as string | null) ?? null,
+          notes: (body.notes as string | null) ?? null,
+          recorded_by: userId,
+          created_at: new Date().toISOString(),
+        })
+        quotationPayments.set(q.id, list)
+        logActivity(companyId, q.id, 'payment_recorded')
+        await fulfillJson(route, 201, {
+          quotation_id: q.id,
+          payment_id: pid,
+          total_received: q.total_received,
+          outstanding_balance: q.outstanding_balance,
+          idempotent_replay: false,
+        })
+        return
+      }
+
+      if (action === 'activity' && request.method() === 'GET') {
+        const list = quotationActivity.get(state.quotations[idx].id) ?? []
+        await fulfillJson(route, 200, { items: list, total: list.length })
+        return
+      }
+
+      if (action === 'snapshot' && request.method() === 'GET') {
+        const snap = quotationSnapshots.get(state.quotations[idx].id)
+        if (!snap) {
+          await fulfillJson(route, 404, { detail: 'Snapshot not found.' })
+          return
+        }
+        await fulfillJson(route, 200, snap.summary)
+        return
+      }
+
+      if (action === 'documents' && parts[6] === 'balance-summary' && request.method() === 'GET') {
+        const subFmt = parts[7] ?? ''
+        const q = state.quotations[idx]
+        const cidTemplates = ensureCompanyTemplates(companyId)
+        const tpl = cidTemplates.find((t) => t.id === q.template_id) ?? cidTemplates[0]
+        const pays = (quotationPayments.get(q.id) ?? []).map((p) => ({
+          entry_type: p.entry_type,
+          payment_date: p.payment_date,
+          payment_category: p.payment_category,
+          payment_method: p.payment_method,
+          amount: p.amount,
+          reversed_payment_id: p.reversed_payment_id ?? null,
+        }))
+        if (subFmt === 'preview') {
+          await fulfillJson(route, 200, {
+            has_logo: false,
+            has_letterhead: false,
+            has_signature: false,
+            logo_data_uri: null,
+            letterhead_data_uri: null,
+            signature_data_uri: null,
+            document: {
+              quotation_id: q.id,
+              quotation_number: q.quotation_number,
+              financial_year: q.financial_year,
+              status: q.status,
+              is_active: q.is_active,
+              is_draft: false,
+              is_finalized: q.is_finalized,
+              document_mode: 'balance_statement',
+              version: q.version,
+              revision_number: q.revision_number,
+              title: q.title,
+              project_name: q.project_name,
+              reference_number: q.reference_number,
+              quotation_date: q.quotation_date,
+              validity_date: q.validity_date,
+              currency_code: q.currency_code,
+              company_state: q.company_state,
+              place_of_supply_state: q.place_of_supply_state,
+              gst_pricing_mode: q.gst_pricing_mode,
+              tax_mode: q.tax_mode,
+              resolved_tax_supply: q.resolved_tax_supply,
+              discount_type: q.discount_type,
+              discount_value: q.discount_value,
+              gross_subtotal: q.gross_subtotal,
+              item_discount_total: q.item_discount_total,
+              net_before_quote_discount: q.net_before_quote_discount,
+              quote_discount_amount: q.quote_discount_amount,
+              taxable_amount: q.taxable_amount,
+              tax_amount: q.tax_amount,
+              cgst_amount: q.cgst_amount,
+              sgst_amount: q.sgst_amount,
+              igst_amount: q.igst_amount,
+              grand_total: q.grand_total,
+              requested_advance_type: q.requested_advance_type,
+              requested_advance_value: q.requested_advance_value,
+              requested_advance_amount: q.requested_advance_amount,
+              total_received: q.total_received,
+              outstanding_balance: q.outstanding_balance,
+              payments: pays,
+              amount_in_words: `Rupees ${q.grand_total} Only`,
+              payment_terms: q.payment_terms,
+              terms_and_conditions: q.terms_and_conditions,
+              customer_notes: q.customer_notes,
+              non_invoice_notice: 'Commercial Quotation',
+              company: { ...company },
+              customer: { id: q.customer_id, customer_type: q.customer_type_snapshot, name: q.customer_name_snapshot, business_name: q.customer_business_name_snapshot },
+              sections: q.sections,
+              items: q.items.map((it, i) => ({ serial_number: i + 1, ...it })),
+              template: tpl,
+            },
+          })
+          return
+        }
+        if (subFmt === 'pdf') {
+          await route.fulfill({
+            status: 200,
+            headers: { 'Content-Type': 'application/pdf', 'Content-Disposition': `attachment; filename="${q.quotation_number}-balance-statement.pdf"` },
+            body: Buffer.from(`%PDF-1.4\n% BALANCE ${q.outstanding_balance}\n%%EOF\n`, 'utf-8'),
+          })
+          return
+        }
+        if (subFmt === 'docx') {
+          await route.fulfill({
+            status: 200,
+            headers: { 'Content-Type': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' },
+            body: Buffer.from(`PK\x03\x04BALANCE ${q.outstanding_balance}`, 'utf-8'),
+          })
+          return
+        }
+      }
+
       if (action === 'documents' && request.method() === 'GET') {
+        const snap = quotationSnapshots.get(state.quotations[idx].id)
+        if (state.quotations[idx].is_finalized && snap) {
+          const docFormat = parts[6] ?? ''
+          if (docFormat === 'preview') {
+            await fulfillJson(route, 200, {
+              has_logo: false,
+              has_letterhead: false,
+              has_signature: false,
+              logo_data_uri: null,
+              letterhead_data_uri: null,
+              signature_data_uri: null,
+              document: snap.doc,
+            })
+            return
+          }
+          if (docFormat === 'pdf') {
+            await route.fulfill({ status: 200, headers: { 'Content-Type': 'application/pdf', 'X-Document-Snapshot': 'immutable' }, body: snap.pdf })
+            return
+          }
+          if (docFormat === 'docx') {
+            await route.fulfill({ status: 200, headers: { 'Content-Type': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'X-Document-Snapshot': 'immutable' }, body: snap.docx })
+            return
+          }
+        }
         const docFormat = parts[6] ?? ''
         const q = state.quotations[idx]
         const cidTemplates = ensureCompanyTemplates(companyId)
@@ -2433,6 +2986,7 @@ export async function installMockBackend(
             show_discount_column: layout_key !== 'classic_contractor',
             show_gst_column: layout_key !== 'classic_contractor',
             show_gst_breakup: true,
+            show_advance_balance: true,
             show_amount_in_words: true,
             show_payment_terms: true,
             show_terms_and_conditions: true,
@@ -2502,6 +3056,7 @@ export async function installMockBackend(
           show_discount_column: Boolean(body.show_discount_column ?? true),
           show_gst_column: Boolean(body.show_gst_column ?? true),
           show_gst_breakup: Boolean(body.show_gst_breakup ?? true),
+          show_advance_balance: Boolean(body.show_advance_balance ?? true),
           show_amount_in_words: Boolean(body.show_amount_in_words ?? true),
           show_payment_terms: Boolean(body.show_payment_terms ?? true),
           show_terms_and_conditions: Boolean(body.show_terms_and_conditions ?? true),

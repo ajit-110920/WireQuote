@@ -21,6 +21,7 @@ from app.services.quotation_document_data import (
     format_currency_value,
     format_hidden_column_disclosures,
     format_quantity_value,
+    resolve_advance_balance_rows,
     resolve_document_amount_mode,
 )
 
@@ -283,7 +284,12 @@ def render_quotation_docx(
     rp = right_cell.paragraphs[0]
     rp.alignment = WD_ALIGN_PARAGRAPH.RIGHT
     rp.paragraph_format.space_after = Pt(2)
-    r_title = rp.add_run(_clean_text(tpl.document_title))
+    doc_heading = (
+        "QUOTATION PAYMENT & BALANCE STATEMENT"
+        if doc_data.document_mode == "balance_statement"
+        else tpl.document_title
+    )
+    r_title = rp.add_run(_clean_text(doc_heading))
     r_title.bold = True
     r_title.font.size = Pt(14)
     r_title.font.color.rgb = white_rgb if is_dark_banner else accent_rgb
@@ -293,6 +299,10 @@ def render_quotation_docx(
         status_label += " [DRAFT]"
     elif not doc_data.is_active:
         status_label += " [ARCHIVED]"
+    elif doc_data.document_mode == "balance_statement":
+        status_label += " [ISSUED · BALANCE SUMMARY]"
+    elif doc_data.status != "draft":
+        status_label += f" [{doc_data.status.upper()}]"
     rp2 = right_cell.add_paragraph(status_label)
     rp2.alignment = WD_ALIGN_PARAGRAPH.RIGHT
     rp2.paragraph_format.space_after = Pt(1)
@@ -575,27 +585,29 @@ def render_quotation_docx(
     sp_after_boq.paragraph_format.space_before = Pt(4)
     sp_after_boq.paragraph_format.space_after = Pt(2)
 
-    sum_lines: list[tuple[str, str, bool]] = [
-        ("Gross Subtotal", format_currency_value(doc_data.gross_subtotal, doc_data.currency_code), False)
+    sum_lines: list[tuple[str, str, str]] = [
+        ("Gross Subtotal", format_currency_value(doc_data.gross_subtotal, doc_data.currency_code), "normal")
     ]
     if doc_data.item_discount_total > 0:
-        sum_lines.append(("Item Discounts", f"-{format_currency_value(doc_data.item_discount_total, doc_data.currency_code)}", False))
+        sum_lines.append(("Item Discounts", f"-{format_currency_value(doc_data.item_discount_total, doc_data.currency_code)}", "normal"))
     if doc_data.quote_discount_amount > 0:
-        sum_lines.append(("Quotation Discount", f"-{format_currency_value(doc_data.quote_discount_amount, doc_data.currency_code)}", False))
-    sum_lines.append(("Taxable Value", format_currency_value(doc_data.taxable_amount, doc_data.currency_code), False))
+        sum_lines.append(("Quotation Discount", f"-{format_currency_value(doc_data.quote_discount_amount, doc_data.currency_code)}", "normal"))
+    sum_lines.append(("Taxable Value", format_currency_value(doc_data.taxable_amount, doc_data.currency_code), "normal"))
 
     if tpl.show_gst_breakup:
         if doc_data.resolved_tax_supply == "cgst_sgst":
-            sum_lines.append(("CGST", format_currency_value(doc_data.cgst_amount, doc_data.currency_code), False))
-            sum_lines.append(("SGST", format_currency_value(doc_data.sgst_amount, doc_data.currency_code), False))
+            sum_lines.append(("CGST", format_currency_value(doc_data.cgst_amount, doc_data.currency_code), "normal"))
+            sum_lines.append(("SGST", format_currency_value(doc_data.sgst_amount, doc_data.currency_code), "normal"))
         elif doc_data.resolved_tax_supply == "igst":
-            sum_lines.append(("IGST", format_currency_value(doc_data.igst_amount, doc_data.currency_code), False))
+            sum_lines.append(("IGST", format_currency_value(doc_data.igst_amount, doc_data.currency_code), "normal"))
         else:
-            sum_lines.append(("Total GST", format_currency_value(doc_data.tax_amount, doc_data.currency_code), False))
+            sum_lines.append(("Total GST", format_currency_value(doc_data.tax_amount, doc_data.currency_code), "normal"))
     else:
-        sum_lines.append(("Total GST", format_currency_value(doc_data.tax_amount, doc_data.currency_code), False))
+        sum_lines.append(("Total GST", format_currency_value(doc_data.tax_amount, doc_data.currency_code), "normal"))
 
-    sum_lines.append(("Grand Total", format_currency_value(doc_data.grand_total, doc_data.currency_code), True))
+    sum_lines.append(("Grand Total", format_currency_value(doc_data.grand_total, doc_data.currency_code), "grand"))
+    for adv_lbl, adv_val in resolve_advance_balance_rows(doc_data, prefer_symbol=True):
+        sum_lines.append((adv_lbl, adv_val, "advance"))
 
     if tpl.show_amount_in_words:
         words_p = document.add_paragraph()
@@ -613,7 +625,9 @@ def render_quotation_docx(
     sum_tbl.autofit = False
     _set_table_borders(sum_tbl, inside_v=False)
     sum_w_mm = min(84.0, usable_w_mm * 0.5)
-    for row_idx, (lbl, val, is_grand) in enumerate(sum_lines):
+    for row_idx, (lbl, val, kind) in enumerate(sum_lines):
+        is_grand = kind == "grand"
+        is_adv = kind == "advance"
         row = sum_tbl.rows[row_idx]
         _mark_cant_split(row)
         c0, c1 = row.cells[0], row.cells[1]
@@ -624,20 +638,83 @@ def render_quotation_docx(
         if is_grand:
             _set_cell_shading(c0, primary_hex if tpl.layout_key != "classic_contractor" else "F1F5F9")
             _set_cell_shading(c1, primary_hex if tpl.layout_key != "classic_contractor" else "F1F5F9")
+        elif is_adv:
+            _set_cell_shading(c0, "F8FAFC")
+            _set_cell_shading(c1, "F8FAFC")
         p0 = c0.paragraphs[0]
         p0.paragraph_format.space_after = Pt(0)
         r0 = p0.add_run(lbl)
         r0.font.size = Pt(10 if is_grand else 8.8)
-        r0.bold = is_grand
-        r0.font.color.rgb = (white_rgb if tpl.layout_key != "classic_contractor" else primary_rgb) if is_grand else slate_600
+        r0.bold = is_grand or is_adv
+        r0.font.color.rgb = (
+            (white_rgb if tpl.layout_key != "classic_contractor" else primary_rgb)
+            if is_grand
+            else (slate_900 if is_adv else slate_600)
+        )
 
         p1 = c1.paragraphs[0]
         p1.alignment = WD_ALIGN_PARAGRAPH.RIGHT
         p1.paragraph_format.space_after = Pt(0)
         r1 = p1.add_run(val)
         r1.font.size = Pt(10 if is_grand else 8.8)
-        r1.bold = is_grand
+        r1.bold = is_grand or is_adv
         r1.font.color.rgb = (white_rgb if tpl.layout_key != "classic_contractor" else accent_rgb) if is_grand else slate_900
+
+    if doc_data.document_mode == "balance_statement":
+        p_hdr = document.add_paragraph()
+        p_hdr.paragraph_format.space_before = Pt(8)
+        p_hdr.paragraph_format.space_after = Pt(3)
+        rh = p_hdr.add_run("Recorded Payment & Reversal Ledger (Confidential notes excluded)")
+        rh.bold = True
+        rh.font.size = Pt(9.2)
+        rh.font.color.rgb = primary_rgb
+
+        pay_tbl = document.add_table(rows=1, cols=5)
+        pay_tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
+        pay_tbl.autofit = False
+        _set_table_borders(pay_tbl, inside_v=True)
+        p_widths = [28.0, 24.0, 32.0, max(usable_w_mm - 114.0, 40.0), 30.0]
+        p_hdr_row = pay_tbl.rows[0]
+        _mark_repeat_header(p_hdr_row)
+        _mark_cant_split(p_hdr_row)
+        for idx, (col_t, w_mm) in enumerate(zip(["Date", "Entry", "Category", "Method", "Amount"], p_widths, strict=True)):
+            c = p_hdr_row.cells[idx]
+            c.width = Mm(w_mm)
+            _set_cell_shading(c, primary_hex)
+            _set_cell_margins(c, top=70, bottom=70, left=70, right=70)
+            p = c.paragraphs[0]
+            p.alignment = WD_ALIGN_PARAGRAPH.RIGHT if idx == 4 else WD_ALIGN_PARAGRAPH.LEFT
+            p.paragraph_format.space_after = Pt(0)
+            r = p.add_run(col_t)
+            r.bold = True
+            r.font.size = Pt(8.2)
+            r.font.color.rgb = white_rgb
+
+        if not doc_data.payments:
+            er = pay_tbl.add_row()
+            m_cell = er.cells[0].merge(er.cells[-1])
+            m_cell.paragraphs[0].add_run("No payments recorded yet against this quotation.")
+        else:
+            for p_entry in doc_data.payments:
+                pr = pay_tbl.add_row()
+                _mark_cant_split(pr)
+                sign_prefix = "-" if p_entry.entry_type == "reversal" else ""
+                vals = [
+                    p_entry.payment_date.isoformat(),
+                    p_entry.entry_type.title(),
+                    p_entry.payment_category.title(),
+                    p_entry.payment_method.replace("_", " ").upper(),
+                    f"{sign_prefix}{format_currency_value(p_entry.amount, doc_data.currency_code)}",
+                ]
+                for idx, (txt, w_mm) in enumerate(zip(vals, p_widths, strict=True)):
+                    c = pr.cells[idx]
+                    c.width = Mm(w_mm)
+                    _set_cell_margins(c, top=60, bottom=60, left=70, right=70)
+                    p = c.paragraphs[0]
+                    p.alignment = WD_ALIGN_PARAGRAPH.RIGHT if idx == 4 else WD_ALIGN_PARAGRAPH.LEFT
+                    p.paragraph_format.space_after = Pt(0)
+                    r = p.add_run(txt)
+                    r.font.size = Pt(8.3)
 
     # 6. Editable Terms & Customer Notes
     blocks: list[tuple[str, str]] = []

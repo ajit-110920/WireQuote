@@ -48,6 +48,7 @@ function makeCompany(
     currency_code: 'USD',
     default_tax_rate: 10,
     quote_prefix: 'WQ-',
+    timezone: 'Asia/Kolkata',
     terms_and_conditions: 'Net 14 days',
     logo_path: null,
     created_by: USER_ID,

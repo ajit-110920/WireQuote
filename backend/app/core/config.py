@@ -25,6 +25,11 @@ class Settings(BaseSettings):
     supabase_jwt_secret: str | None = None
     supabase_storage_bucket: str = "company-assets"
 
+    # Server-only quotation finalization attestation settings (never expose to frontend)
+    quotation_attestation_key_id: str = "v1"
+    quotation_attestation_secret: str | None = None
+    quotation_attestation_ttl_seconds: int = 300
+
     model_config = SettingsConfigDict(
         env_file=BASE_DIR / ".env",
         env_file_encoding="utf-8",

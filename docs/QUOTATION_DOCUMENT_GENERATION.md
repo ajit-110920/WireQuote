@@ -77,8 +77,14 @@ Synthetic local benchmark via `backend/scripts/generate_sample_documents.py` (`R
 
 ---
 
-## 7. Known Limitations & Milestone 3.6 Planned Scope
+## 7. Milestone 3.6 Finalized Snapshots, Advance/Balance Rows & Statements (`0012`–`0014`)
+
+- **Immutable Finalized Document Snapshots (`3.6.0`)**: `POST /api/v1/quotations/{id}/finalize` registers a bounded, HMAC-attested attempt (`public.quotation_finalization_attempts`), renders and freezes PDF & DOCX artifacts into dedicated write-once private bucket `quotation-documents` (`{company_id}/quotations/{quotation_id}/final/{attempt_id}/quotation.{pdf|docx}`), verifies uploaded object bytes via SHA-256, verifies PostgreSQL HMAC-SHA256 attestation (`private.document_signing_secrets`), and records full `snapshot_payload`, `template_snapshot`, `company_snapshot`, `customer_snapshot`, and `advance_balance_snapshot` inside `public.quotation_document_snapshots`. Subsequent downloads verify live SHA-256 checksums and remain unaffected by later logo, branding, or template edits. (`0014_quotation_lifecycle_constraint_fix.sql` removes the legacy `quotations_status_check` constraint to permit `sent -> accepted` lifecycle transitions cleanly.)
+- **Template Advance/Balance Visibility (`show_advance_balance`)**: Templates include `show_advance_balance` (default `true`) displaying configured `requested_advance_amount` cleanly without ever fabricating zero/placeholder payment rows.
+- **Separate Current Balance & Payment Statements**: `GET /api/v1/quotations/{id}/documents/balance-summary/{preview|pdf|docx}` generates an up-to-date `"QUOTATION PAYMENT & BALANCE STATEMENT"` reflecting `total_received`, `outstanding_balance`, and recorded payment/reversal entries (strictly omitting confidential `notes`) without altering the original frozen quotation document.
 - **DOCX verification scope**: Validated via automated OOXML structural inspection (`zipfile` + `lxml.etree` + `python-docx`), repeated-header (`w:tblHeader`) and row-split (`w:cantSplit`) XML verification, and end-to-end text/table extraction checks; Microsoft Word desktop COM visual rendering was intentionally skipped.
+
+### Historical Planned Scope Check (Completed in Milestone 3.6)
 - **Milestone 3.6 explicit implementation scope** (deferred from Milestone 3.5):
   1. Requested advance (authoritative percentage/fixed advance request configuration & calculation).
   2. Actual advance received (recorded advance receipts against quotations).

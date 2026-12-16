@@ -16,6 +16,10 @@ AUDIT_0009_FILE = REPO_ROOT / "supabase" / "verification" / "audit_quotations_pr
 VERIFICATION_0009_FILE = REPO_ROOT / "supabase" / "verification" / "verify_0009_quotation_financial_integrity.sql"
 VERIFICATION_3_5_FILE = REPO_ROOT / "supabase" / "verification" / "verify_milestone_3_5.sql"
 VERIFICATION_0011_FILE = REPO_ROOT / "supabase" / "verification" / "verify_0011_quotation_template_concurrency_guard.sql"
+AUDIT_0012_FILE = REPO_ROOT / "supabase" / "verification" / "audit_quotations_pre_0012.sql"
+VERIFICATION_3_6_FILE = REPO_ROOT / "supabase" / "verification" / "verify_milestone_3_6.sql"
+AUDIT_0014_FILE = REPO_ROOT / "supabase" / "verification" / "audit_quotations_constraints_pre_0014.sql"
+VERIFICATION_0014_FILE = REPO_ROOT / "supabase" / "verification" / "verify_0014_quotation_lifecycle_constraint_fix.sql"
 
 
 def test_migration_files_exist_in_order() -> None:
@@ -31,6 +35,9 @@ def test_migration_files_exist_in_order() -> None:
         "0009_quotation_financial_integrity.sql",
         "0010_quotation_document_templates.sql",
         "0011_quotation_template_concurrency_guard.sql",
+        "0012_quotation_lifecycle_advance_payments.sql",
+        "0013_quotation_immutable_snapshots.sql",
+        "0014_quotation_lifecycle_constraint_fix.sql",
     ]
     for filename in expected:
         assert (MIGRATIONS_DIR / filename).is_file(), f"Missing {filename}"
@@ -45,6 +52,10 @@ def test_migration_files_exist_in_order() -> None:
     assert VERIFICATION_0009_FILE.is_file()
     assert VERIFICATION_3_5_FILE.is_file()
     assert VERIFICATION_0011_FILE.is_file()
+    assert AUDIT_0012_FILE.is_file()
+    assert VERIFICATION_3_6_FILE.is_file()
+    assert AUDIT_0014_FILE.is_file()
+    assert VERIFICATION_0014_FILE.is_file()
 
 
 def test_all_public_tables_have_rls_enabled_and_explicit_grants() -> None:
@@ -227,3 +238,117 @@ def test_0011_template_concurrency_guard_and_verification() -> None:
     assert "USING ERRCODE = '40001';" in m0011_sql
     assert "ROLLBACK;" in verify_sql
     assert "Verify 0011 Co" in verify_sql
+
+
+def test_0012_and_0013_lifecycle_payments_snapshots_and_verification() -> None:
+    m0012_sql = (MIGRATIONS_DIR / "0012_quotation_lifecycle_advance_payments.sql").read_text(encoding="utf-8")
+    m0013_sql = (MIGRATIONS_DIR / "0013_quotation_immutable_snapshots.sql").read_text(encoding="utf-8")
+    audit_sql = AUDIT_0012_FILE.read_text(encoding="utf-8")
+    verify_sql = VERIFICATION_3_6_FILE.read_text(encoding="utf-8")
+
+    # Pre-0012 audit must remain strictly read-only
+    for keyword in ("INSERT ", "UPDATE ", "DELETE ", "ALTER ", "DROP "):
+        assert keyword not in audit_sql.upper()
+
+    # 0012 checks: tables, RLS, append-only triggers, company timezone, payment notes & RPCs
+    for tbl in ("quotation_payments", "quotation_payment_notes", "quotation_activity_events"):
+        assert f"CREATE TABLE IF NOT EXISTS public.{tbl}" in m0012_sql
+        assert f"ALTER TABLE public.{tbl} ENABLE ROW LEVEL SECURITY;" in m0012_sql
+        assert f"REVOKE ALL ON TABLE public.{tbl} FROM PUBLIC, anon, authenticated;" in m0012_sql
+        assert f"GRANT SELECT ON TABLE public.{tbl} TO authenticated;" in m0012_sql
+        assert f"GRANT INSERT" not in m0012_sql.split(f"GRANT SELECT ON TABLE public.{tbl}")[1].splitlines()[0]
+
+    assert "ADD COLUMN IF NOT EXISTS timezone text NOT NULL DEFAULT 'Asia/Kolkata'" in m0012_sql
+    assert "chk_quotations_status" in m0012_sql
+    assert "chk_quotations_requested_advance_math" in m0012_sql
+    assert "chk_quotations_payment_balance_math" in m0012_sql
+    assert "uq_quotations_company_root_revision" in m0012_sql
+    assert "uq_quotations_one_latest_revision" in m0012_sql
+    assert "'balance'" in m0012_sql
+    assert "v_existing_notes IS NOT DISTINCT FROM v_clean_notes" in m0012_sql
+    assert "COALESCE(updated_at, created_at)" not in m0012_sql
+    assert "WHEN status = 'archived' THEN 'draft'" in m0012_sql
+    for rpc_name in (
+        "transition_quotation_status",
+        "create_quotation_revision",
+        "record_quotation_payment",
+        "reverse_quotation_payment",
+        "get_quotation_dashboard_metrics",
+    ):
+        assert f"CREATE OR REPLACE FUNCTION public.{rpc_name}(" in m0012_sql
+        assert f"GRANT EXECUTE ON FUNCTION public.{rpc_name}(" in m0012_sql
+    assert "SECURITY DEFINER" in m0012_sql
+    assert "SET search_path = ''" in m0012_sql
+
+    # 0013 checks: private HMAC secrets, bounded attempts, immutable snapshots, quotation-documents bucket preserving company-assets 2 MB
+    assert "CREATE SCHEMA IF NOT EXISTS private;" in m0013_sql
+    assert "CREATE TABLE IF NOT EXISTS private.document_signing_secrets" in m0013_sql
+    assert "ALTER TABLE private.document_signing_secrets ENABLE ROW LEVEL SECURITY;" in m0013_sql
+    assert "REVOKE ALL ON TABLE private.document_signing_secrets FROM PUBLIC, anon, authenticated, service_role;" in m0013_sql
+    assert "private._verify_attestation_hmac" in m0013_sql
+    assert "public._canonical_json_text" in m0013_sql
+    assert "CREATE TABLE IF NOT EXISTS public.quotation_finalization_attempts" in m0013_sql
+    assert "CREATE TABLE IF NOT EXISTS public.quotation_document_snapshots" in m0013_sql
+    assert "ALTER TABLE public.quotation_document_snapshots ENABLE ROW LEVEL SECURITY;" in m0013_sql
+    assert "REVOKE ALL ON TABLE public.quotation_document_snapshots FROM PUBLIC, anon, authenticated;" in m0013_sql
+    assert "GRANT SELECT ON TABLE public.quotation_document_snapshots TO authenticated;" in m0013_sql
+    assert "show_advance_balance" in m0013_sql
+    assert "quotation-documents" in m0013_sql
+    assert "quotation_documents_insert_final" in m0013_sql
+    assert "quotation_documents_delete_abandoned_attempt" in m0013_sql
+    assert "UPDATE storage.buckets" not in m0013_sql
+    assert "Snapshot payload financial totals or identifiers do not match" in m0013_sql
+    for rpc_name in (
+        "begin_quotation_finalization_attempt",
+        "abandon_quotation_finalization_attempt",
+        "list_cleanable_finalization_attempts",
+        "mark_finalization_attempt_cleaned",
+        "finalize_and_issue_quotation",
+    ):
+        assert f"CREATE OR REPLACE FUNCTION public.{rpc_name}(" in m0013_sql
+        assert f"GRANT EXECUTE ON FUNCTION public.{rpc_name}(" in m0013_sql
+    assert "SET search_path = ''" in m0013_sql
+    assert "26214400" in m0013_sql
+
+    # Verification script preserves rollback transaction and asserts Milestone 3.6 security invariants
+    assert "ROLLBACK;" in verify_sql
+    assert "Verify M36 Co A" in verify_sql
+    assert "quotation_document_snapshots" in verify_sql
+    assert "quotation_payment_notes" in verify_sql
+    assert "private.document_signing_secrets" in verify_sql
+    assert "finalize_and_issue_quotation" in verify_sql
+    assert "DELETE FROM storage.objects" not in verify_sql
+
+
+def test_0014_quotation_lifecycle_constraint_fix_compatibility_and_verification() -> None:
+    m0008_sql = (MIGRATIONS_DIR / "0008_quotations.sql").read_text(encoding="utf-8")
+    m0012_sql = (MIGRATIONS_DIR / "0012_quotation_lifecycle_advance_payments.sql").read_text(encoding="utf-8")
+    m0014_sql = (MIGRATIONS_DIR / "0014_quotation_lifecycle_constraint_fix.sql").read_text(encoding="utf-8")
+    audit_0014_sql = AUDIT_0014_FILE.read_text(encoding="utf-8")
+    verify_0014_sql = VERIFICATION_0014_FILE.read_text(encoding="utf-8")
+
+    # Root cause check: 0008 created inline status CHECK without naming it; 0012 added chk_quotations_status
+    assert "CHECK (status IN ('draft', 'sent', 'approved', 'rejected', 'expired', 'archived'))" in m0008_sql
+    assert "ADD CONSTRAINT chk_quotations_status" in m0012_sql
+
+    # Pre-0014 audit must remain strictly read-only
+    for keyword in ("INSERT ", "UPDATE ", "DELETE ", "ALTER ", "DROP "):
+        assert keyword not in audit_0014_sql.upper()
+    assert "contype = 'c'" in audit_0014_sql
+
+    # 0014 drops only quotations_status_check and preserves chk_quotations_status cleanly
+    assert "DROP CONSTRAINT IF EXISTS quotations_status_check;" in m0014_sql
+    assert "chk_quotations_status" in m0014_sql
+    for expected_status in ("'draft'", "'sent'", "'accepted'", "'rejected'", "'expired'", "'superseded'"):
+        assert expected_status in m0014_sql
+    assert "DISABLE TRIGGER" not in m0014_sql.upper()
+    assert "GRANT INSERT" not in m0014_sql.upper()
+    assert "GRANT UPDATE" not in m0014_sql.upper()
+
+    # Verify script checks all 6 lifecycle statuses, invalid rejections, and rolls back cleanly
+    assert "ROLLBACK;" in verify_0014_sql
+    assert "quotations_status_check" in verify_0014_sql
+    assert "chk_quotations_status" in verify_0014_sql
+    assert "DELETE FROM storage.objects" not in verify_0014_sql
+    for expected_status in ("accepted", "rejected", "superseded", "expired"):
+        assert expected_status in verify_0014_sql

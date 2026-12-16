@@ -476,3 +476,70 @@ def test_python_vs_postgresql_plpgsql_calculation_parity(scenario: dict) -> None
     assert sum((i.line_quote_discount for i in py_res.items), Decimal("0.00")) == py_res.quote_discount_amount
     assert sum((i.line_taxable_amount for i in py_res.items), Decimal("0.00")) == py_res.taxable_amount
     assert sum((i.line_tax_amount for i in py_res.items), Decimal("0.00")) == py_res.tax_amount
+
+
+def test_requested_advance_calculation_and_postgresql_parity() -> None:
+    """Validate requested advance (none, percentage, fixed) Decimal arithmetic and bounds."""
+    from decimal import ROUND_HALF_UP
+    from app.services.quotation_calculator import calculate_requested_advance
+
+    lines = [_line(0, "MCCB Feeder Panel", "2", "12500.00", gst_rate="18.00")]
+    calc_pct = calculate_quotation_totals(
+        lines,
+        gst_pricing_mode="exclusive",
+        tax_mode="cgst_sgst",
+        company_state="MH",
+        place_of_supply_state="MH",
+        quote_discount_type="none",
+        quote_discount_value=Decimal("0"),
+        requested_advance_type="percentage",
+        requested_advance_value=Decimal("40.00"),
+    )
+    assert calc_pct.grand_total == Decimal("29500.00")
+    assert calc_pct.requested_advance_amount == Decimal("11800.00")
+
+    # Fractional percentage parity with PostgreSQL round(grand_total * pct / 100.0, 2)
+    calc_odd = calculate_quotation_totals(
+        [_line(0, "Termination Kit", "1", "1001.00", gst_rate="18.00")],
+        gst_pricing_mode="exclusive",
+        tax_mode="igst",
+        company_state="MH",
+        place_of_supply_state="GJ",
+        quote_discount_type="none",
+        quote_discount_value=Decimal("0"),
+        requested_advance_type="percentage",
+        requested_advance_value=Decimal("33.33"),
+    )
+    pg_adv = (calc_odd.grand_total * Decimal("33.33") / Decimal("100")).quantize(
+        Decimal("0.01"), rounding=ROUND_HALF_UP
+    )
+    assert calc_odd.requested_advance_amount == pg_adv
+
+    # Fixed advance capped cleanly against grand_total
+    _, fixed_ok = calculate_requested_advance(
+        grand_total=Decimal("5000.00"),
+        advance_type="fixed",
+        advance_value=Decimal("5000.00"),
+    )
+    assert fixed_ok == Decimal("5000.00")
+
+    with pytest.raises(ValueError, match="exceed"):
+        calculate_requested_advance(
+            grand_total=Decimal("5000.00"),
+            advance_type="fixed",
+            advance_value=Decimal("5000.01"),
+        )
+    with pytest.raises(ValueError, match="100%"):
+        calculate_requested_advance(
+            grand_total=Decimal("5000.00"),
+            advance_type="percentage",
+            advance_value=Decimal("100.01"),
+        )
+    assert (
+        calculate_requested_advance(
+            grand_total=Decimal("5000.00"),
+            advance_type="none",
+            advance_value=Decimal("0"),
+        )[1]
+        == Decimal("0.00")
+    )

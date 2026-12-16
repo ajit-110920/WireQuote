@@ -36,6 +36,7 @@ from app.services.quotation_document_data import (
     format_currency_value,
     format_hidden_column_disclosures,
     format_quantity_value,
+    resolve_advance_balance_rows,
     resolve_document_amount_mode,
 )
 
@@ -445,12 +446,21 @@ def render_quotation_pdf(
     if tpl.header_text:
         comp_bits.append(Paragraph(f"<i>{_esc(tpl.header_text)}</i>", s_company_meta))
 
-    right_bits = [Paragraph(_esc(tpl.document_title), s_doc_title)]
+    doc_heading = (
+        "QUOTATION PAYMENT & BALANCE STATEMENT"
+        if doc.document_mode == "balance_statement"
+        else tpl.document_title
+    )
+    right_bits = [Paragraph(_esc(doc_heading), s_doc_title)]
     status_tag = f"{doc.quotation_number}  (Rev {doc.revision_number})"
     if doc.is_draft:
         status_tag += "  [DRAFT]"
     elif not doc.is_active:
         status_tag += "  [ARCHIVED]"
+    elif doc.document_mode == "balance_statement":
+        status_tag += f"  [ISSUED · BALANCE SUMMARY]"
+    elif doc.status != "draft":
+        status_tag += f"  [{doc.status.upper()}]"
     right_bits.append(Paragraph(_esc(status_tag), s_doc_sub))
     right_bits.append(
         Paragraph(
@@ -731,40 +741,50 @@ def render_quotation_pdf(
     story.append(Spacer(1, 3.0 * mm))
 
     # 5. Authoritative Financial Summary & Amount in Words
-    sum_rows: list[tuple[str, str, bool]] = [
-        ("Gross Subtotal", format_currency_value(doc.gross_subtotal, doc.currency_code, prefer_symbol=prefer_symbol), False)
+    sum_rows: list[tuple[str, str, str]] = [
+        ("Gross Subtotal", format_currency_value(doc.gross_subtotal, doc.currency_code, prefer_symbol=prefer_symbol), "normal")
     ]
     if doc.item_discount_total > 0:
-        sum_rows.append(("Item Discounts", f"-{format_currency_value(doc.item_discount_total, doc.currency_code, prefer_symbol=prefer_symbol)}", False))
+        sum_rows.append(("Item Discounts", f"-{format_currency_value(doc.item_discount_total, doc.currency_code, prefer_symbol=prefer_symbol)}", "normal"))
     if doc.quote_discount_amount > 0:
-        sum_rows.append(("Quotation Discount", f"-{format_currency_value(doc.quote_discount_amount, doc.currency_code, prefer_symbol=prefer_symbol)}", False))
-    sum_rows.append(("Taxable Value", format_currency_value(doc.taxable_amount, doc.currency_code, prefer_symbol=prefer_symbol), False))
+        sum_rows.append(("Quotation Discount", f"-{format_currency_value(doc.quote_discount_amount, doc.currency_code, prefer_symbol=prefer_symbol)}", "normal"))
+    sum_rows.append(("Taxable Value", format_currency_value(doc.taxable_amount, doc.currency_code, prefer_symbol=prefer_symbol), "normal"))
 
     if tpl.show_gst_breakup:
         if doc.resolved_tax_supply == "cgst_sgst":
-            sum_rows.append(("CGST", format_currency_value(doc.cgst_amount, doc.currency_code, prefer_symbol=prefer_symbol), False))
-            sum_rows.append(("SGST", format_currency_value(doc.sgst_amount, doc.currency_code, prefer_symbol=prefer_symbol), False))
+            sum_rows.append(("CGST", format_currency_value(doc.cgst_amount, doc.currency_code, prefer_symbol=prefer_symbol), "normal"))
+            sum_rows.append(("SGST", format_currency_value(doc.sgst_amount, doc.currency_code, prefer_symbol=prefer_symbol), "normal"))
         elif doc.resolved_tax_supply == "igst":
-            sum_rows.append(("IGST", format_currency_value(doc.igst_amount, doc.currency_code, prefer_symbol=prefer_symbol), False))
+            sum_rows.append(("IGST", format_currency_value(doc.igst_amount, doc.currency_code, prefer_symbol=prefer_symbol), "normal"))
         else:
-            sum_rows.append(("Total GST", format_currency_value(doc.tax_amount, doc.currency_code, prefer_symbol=prefer_symbol), False))
+            sum_rows.append(("Total GST", format_currency_value(doc.tax_amount, doc.currency_code, prefer_symbol=prefer_symbol), "normal"))
     else:
-        sum_rows.append(("Total GST", format_currency_value(doc.tax_amount, doc.currency_code, prefer_symbol=prefer_symbol), False))
+        sum_rows.append(("Total GST", format_currency_value(doc.tax_amount, doc.currency_code, prefer_symbol=prefer_symbol), "normal"))
 
-    sum_rows.append(("Grand Total", format_currency_value(doc.grand_total, doc.currency_code, prefer_symbol=prefer_symbol), True))
+    sum_rows.append(("Grand Total", format_currency_value(doc.grand_total, doc.currency_code, prefer_symbol=prefer_symbol), "grand"))
+    for adv_lbl, adv_val in resolve_advance_balance_rows(doc, prefer_symbol=prefer_symbol):
+        sum_rows.append((adv_lbl, adv_val, "advance"))
 
     summary_table_data = []
-    for label, val, is_grand in sum_rows:
-        lbl_p = Paragraph(_esc(label), s_grand_lbl if is_grand else s_total_lbl)
-        val_p = Paragraph(_esc(val), s_grand_val if is_grand else s_total_val)
+    grand_idx = 0
+    for idx_row, (label, val, kind) in enumerate(sum_rows):
+        if kind == "grand":
+            grand_idx = idx_row
+            lbl_p = Paragraph(_esc(label), s_grand_lbl)
+            val_p = Paragraph(_esc(val), s_grand_val)
+        elif kind == "advance":
+            lbl_p = Paragraph(f"<b>{_esc(label)}</b>", s_total_lbl)
+            val_p = Paragraph(f"<b>{_esc(val)}</b>", s_total_val)
+        else:
+            lbl_p = Paragraph(_esc(label), s_total_lbl)
+            val_p = Paragraph(_esc(val), s_total_val)
         summary_table_data.append([lbl_p, val_p])
 
     sum_w = min(84 * mm, usable_w * 0.48)
     sum_tbl = Table(summary_table_data, colWidths=[sum_w * 0.52, sum_w * 0.48])
-    grand_idx = len(summary_table_data) - 1
     sum_style_cmds: list[Any] = [
         ("BOX", (0, 0), (-1, -1), 0.7, border_col),
-        ("LINEBELOW", (0, 0), (-1, grand_idx - 1), 0.35, colors.HexColor("#E2E8F0")),
+        ("LINEBELOW", (0, 0), (-1, -2), 0.35, colors.HexColor("#E2E8F0")),
         ("TOPPADDING", (0, 0), (-1, -1), 3.5),
         ("BOTTOMPADDING", (0, 0), (-1, -1), 3.5),
         ("LEFTPADDING", (0, 0), (-1, -1), 6),
@@ -778,6 +798,8 @@ def render_quotation_pdf(
         ])
     else:
         sum_style_cmds.append(("BACKGROUND", (0, grand_idx), (-1, grand_idx), primary_col))
+    if grand_idx < len(summary_table_data) - 1:
+        sum_style_cmds.append(("BACKGROUND", (0, grand_idx + 1), (-1, -1), colors.HexColor("#F8FAFC")))
     sum_tbl.setStyle(TableStyle(sum_style_cmds))
 
     words_para = (
@@ -808,6 +830,52 @@ def render_quotation_pdf(
     )
     story.append(KeepTogether([summary_wrapper]))
     story.append(Spacer(1, 3.0 * mm))
+
+    if doc.document_mode == "balance_statement":
+        pay_rows: list[list[Any]] = [[
+            Paragraph("Date", s_tbl_hdr),
+            Paragraph("Entry", s_tbl_hdr),
+            Paragraph("Category", s_tbl_hdr),
+            Paragraph("Method", s_tbl_hdr),
+            Paragraph("Amount", s_tbl_hdr_r),
+        ]]
+        if not doc.payments:
+            pay_rows.append([Paragraph("No payments recorded yet against this quotation.", s_cell), "", "", "", ""])
+            pay_span = [("SPAN", (0, 1), (-1, 1))]
+        else:
+            for p_entry in doc.payments:
+                sign_prefix = "-" if p_entry.entry_type == "reversal" else ""
+                pay_rows.append([
+                    Paragraph(p_entry.payment_date.isoformat(), s_cell),
+                    Paragraph(p_entry.entry_type.title(), s_cell),
+                    Paragraph(p_entry.payment_category.title(), s_cell),
+                    Paragraph(p_entry.payment_method.replace("_", " ").upper(), s_cell),
+                    Paragraph(
+                        f"{sign_prefix}{format_currency_value(p_entry.amount, doc.currency_code, prefer_symbol=prefer_symbol)}",
+                        s_cell_r,
+                    ),
+                ])
+            pay_span = []
+        pay_tbl = Table(
+            pay_rows,
+            colWidths=[28 * mm, 24 * mm, 32 * mm, usable_w - 114 * mm, 30 * mm],
+            repeatRows=1,
+        )
+        pay_tbl.setStyle(
+            TableStyle([
+                ("BACKGROUND", (0, 0), (-1, 0), primary_col),
+                ("GRID", (0, 0), (-1, -1), 0.4, border_col),
+                ("TOPPADDING", (0, 0), (-1, -1), 3.5),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 3.5),
+                ("LEFTPADDING", (0, 0), (-1, -1), 5),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 5),
+                *pay_span,
+            ])
+        )
+        story.append(Paragraph("Recorded Payment & Reversal Ledger (Confidential notes excluded)", s_notes_hdr))
+        story.append(Spacer(1, 1.2 * mm))
+        story.append(pay_tbl)
+        story.append(Spacer(1, 3.0 * mm))
 
     # 6 & 7. Payment Terms, Terms & Conditions, Customer Notes & Signatory Block
     text_blocks: list[tuple[str, str]] = []

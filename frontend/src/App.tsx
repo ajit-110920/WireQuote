@@ -1,29 +1,73 @@
+import { Suspense, lazy } from 'react'
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 import { CompanyRequiredRoute } from '@/components/auth/CompanyRequiredRoute'
 import { ProtectedRoute } from '@/components/auth/ProtectedRoute'
 import { PublicOnlyRoute } from '@/components/auth/PublicOnlyRoute'
 import { AuthProvider } from '@/context/AuthContext'
 import { TenantProvider } from '@/context/TenantContext'
-import { AccountPage } from '@/pages/AccountPage'
-import { AuthCallbackPage } from '@/pages/AuthCallbackPage'
-import { CompanySettingsPage } from '@/pages/CompanySettingsPage'
-import { CustomersPage } from '@/pages/CustomersPage'
-import { DashboardPage } from '@/pages/DashboardPage'
-import { DocumentTemplatesPage } from '@/pages/DocumentTemplatesPage'
-import { ForgotPasswordPage } from '@/pages/ForgotPasswordPage'
 import { HealthStatusPage } from '@/pages/HealthStatusPage'
-import { LoginPage } from '@/pages/LoginPage'
-import { OnboardingPage } from '@/pages/OnboardingPage'
-import { ProductsPage } from '@/pages/ProductsPage'
-import { QuotationEditorPage } from '@/pages/QuotationEditorPage'
-import { QuotationsPage } from '@/pages/QuotationsPage'
-import { RegisterPage } from '@/pages/RegisterPage'
-import { ResetPasswordPage } from '@/pages/ResetPasswordPage'
-import { ServicesPage } from '@/pages/ServicesPage'
+
+const AccountPage = lazy(() =>
+  import('@/pages/AccountPage').then((m) => ({ default: m.AccountPage })),
+)
+const AuthCallbackPage = lazy(() =>
+  import('@/pages/AuthCallbackPage').then((m) => ({ default: m.AuthCallbackPage })),
+)
+const CompanySettingsPage = lazy(() =>
+  import('@/pages/CompanySettingsPage').then((m) => ({ default: m.CompanySettingsPage })),
+)
+const CustomersPage = lazy(() =>
+  import('@/pages/CustomersPage').then((m) => ({ default: m.CustomersPage })),
+)
+const DashboardPage = lazy(() =>
+  import('@/pages/DashboardPage').then((m) => ({ default: m.DashboardPage })),
+)
+const DocumentTemplatesPage = lazy(() =>
+  import('@/pages/DocumentTemplatesPage').then((m) => ({
+    default: m.DocumentTemplatesPage,
+  })),
+)
+const ForgotPasswordPage = lazy(() =>
+  import('@/pages/ForgotPasswordPage').then((m) => ({ default: m.ForgotPasswordPage })),
+)
+const LoginPage = lazy(() =>
+  import('@/pages/LoginPage').then((m) => ({ default: m.LoginPage })),
+)
+const OnboardingPage = lazy(() =>
+  import('@/pages/OnboardingPage').then((m) => ({ default: m.OnboardingPage })),
+)
+const ProductsPage = lazy(() =>
+  import('@/pages/ProductsPage').then((m) => ({ default: m.ProductsPage })),
+)
+const QuotationEditorPage = lazy(() =>
+  import('@/pages/QuotationEditorPage').then((m) => ({ default: m.QuotationEditorPage })),
+)
+const QuotationsPage = lazy(() =>
+  import('@/pages/QuotationsPage').then((m) => ({ default: m.QuotationsPage })),
+)
+const RegisterPage = lazy(() =>
+  import('@/pages/RegisterPage').then((m) => ({ default: m.RegisterPage })),
+)
+const ResetPasswordPage = lazy(() =>
+  import('@/pages/ResetPasswordPage').then((m) => ({ default: m.ResetPasswordPage })),
+)
+const ServicesPage = lazy(() =>
+  import('@/pages/ServicesPage').then((m) => ({ default: m.ServicesPage })),
+)
 
 export function AppRoutes() {
   return (
-    <Routes>
+    <Suspense
+      fallback={
+        <div
+          className="min-h-screen flex items-center justify-center bg-slate-50 text-sm text-slate-600"
+          role="status"
+        >
+          Loading workspace...
+        </div>
+      }
+    >
+      <Routes>
       <Route path="/" element={<HealthStatusPage />} />
       <Route path="/health" element={<HealthStatusPage />} />
       <Route
@@ -159,7 +203,8 @@ export function AppRoutes() {
         }
       />
       <Route path="*" element={<Navigate to="/" replace />} />
-    </Routes>
+      </Routes>
+    </Suspense>
   )
 }
 

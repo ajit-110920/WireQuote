@@ -19,14 +19,25 @@ from app.services.quotation_calculator import (
     DiscountType,
     GstPricingMode,
     ROUND_3DP,
+    RequestedAdvanceType,
     ResolvedTaxSupply,
     TaxMode,
     TaxTreatment,
 )
 
-QuotationStatus = Literal["draft", "sent", "approved", "rejected", "expired", "archived"]
+QuotationStatus = Literal["draft", "sent", "accepted", "rejected", "expired", "superseded"]
+PaymentCategory = Literal["advance", "milestone", "balance", "final", "other"]
+PaymentMethod = Literal["bank_transfer", "upi", "cheque", "cash", "card", "other"]
+PaymentEntryType = Literal["payment", "reversal"]
 QuotationItemType = Literal["material", "service", "custom"]
-QuotationSortField = Literal["quotation_date", "quotation_number", "title", "grand_total", "updated_at"]
+QuotationSortField = Literal[
+    "quotation_date",
+    "quotation_number",
+    "title",
+    "grand_total",
+    "outstanding_balance",
+    "updated_at",
+]
 FinancialYearFormat = Literal["YY-YY", "YYYY-YY"]
 
 
@@ -182,6 +193,8 @@ class QuotationPreviewRequest(BaseModel):
     tax_mode: TaxMode = "auto"
     discount_type: DiscountType = "none"
     discount_value: Decimal = Field(default=DECIMAL_ZERO)
+    requested_advance_type: RequestedAdvanceType = "none"
+    requested_advance_value: Decimal = Field(default=DECIMAL_ZERO)
     items: list[QuotationItemInput] = Field(default_factory=list, max_length=500)
 
     @field_validator("company_state", "place_of_supply_state")
@@ -189,14 +202,14 @@ class QuotationPreviewRequest(BaseModel):
     def normalize_state(cls, value: str | None) -> str | None:
         return clean_optional_text(value)
 
-    @field_validator("discount_value", mode="before")
+    @field_validator("discount_value", "requested_advance_value", mode="before")
     @classmethod
-    def parse_quote_discount(cls, value: object) -> Decimal:
+    def parse_preview_decimals(cls, value: object) -> Decimal:
         if value is None or (isinstance(value, str) and not value.strip()):
             return DECIMAL_ZERO
         parsed = parse_strict_decimal(
             value,
-            field_name="discount_value",
+            field_name="value",
             min_value=DECIMAL_ZERO,
             max_value=Decimal("999999999999.99"),
         )
@@ -223,6 +236,8 @@ class QuotationDraftSaveRequest(BaseModel):
     tax_mode: TaxMode = "auto"
     discount_type: DiscountType = "none"
     discount_value: Decimal = Field(default=DECIMAL_ZERO)
+    requested_advance_type: RequestedAdvanceType = "none"
+    requested_advance_value: Decimal = Field(default=DECIMAL_ZERO)
     payment_terms: str | None = Field(default=None, max_length=2000)
     terms_and_conditions: str | None = Field(default=None, max_length=5000)
     customer_notes: str | None = Field(default=None, max_length=5000)
@@ -252,14 +267,14 @@ class QuotationDraftSaveRequest(BaseModel):
     def normalize_opt(cls, value: str | None) -> str | None:
         return clean_optional_text(value)
 
-    @field_validator("discount_value", mode="before")
+    @field_validator("discount_value", "requested_advance_value", mode="before")
     @classmethod
-    def parse_quote_discount(cls, value: object) -> Decimal:
+    def parse_draft_decimals(cls, value: object) -> Decimal:
         if value is None or (isinstance(value, str) and not value.strip()):
             return DECIMAL_ZERO
         parsed = parse_strict_decimal(
             value,
-            field_name="discount_value",
+            field_name="value",
             min_value=DECIMAL_ZERO,
             max_value=Decimal("999999999999.99"),
         )
@@ -303,6 +318,9 @@ class QuotationPreviewResponse(BaseModel):
     sgst_amount: Decimal
     igst_amount: Decimal
     grand_total: Decimal
+    requested_advance_type: RequestedAdvanceType = "none"
+    requested_advance_value: Decimal = DECIMAL_ZERO
+    requested_advance_amount: Decimal = DECIMAL_ZERO
     items: list[QuotationCalculatedLineResponse]
 
 
@@ -361,7 +379,12 @@ class QuotationSummaryResponse(BaseModel):
     status: QuotationStatus
     version: int
     revision_number: int
+    root_quotation_id: UUID | None = None
+    parent_quotation_id: UUID | None = None
+    is_latest_revision: bool = True
+    superseded_by_quotation_id: UUID | None = None
     template_id: UUID | None = None
+    template_version: int | None = None
     source_type: str
     title: str
     project_name: str | None = None
@@ -399,6 +422,20 @@ class QuotationSummaryResponse(BaseModel):
     sgst_amount: Decimal
     igst_amount: Decimal
     grand_total: Decimal
+    requested_advance_type: RequestedAdvanceType = "none"
+    requested_advance_value: Decimal = DECIMAL_ZERO
+    requested_advance_amount: Decimal = DECIMAL_ZERO
+    total_received: Decimal = DECIMAL_ZERO
+    outstanding_balance: Decimal = DECIMAL_ZERO
+    is_finalized: bool = False
+    finalized_at: datetime | None = None
+    finalized_by: UUID | None = None
+    sent_at: datetime | None = None
+    accepted_at: datetime | None = None
+    rejected_at: datetime | None = None
+    expired_at: datetime | None = None
+    superseded_at: datetime | None = None
+    lifecycle_reason: str | None = None
     payment_terms: str | None = None
     terms_and_conditions: str | None = None
     customer_notes: str | None = None
@@ -468,6 +505,276 @@ class QuotationNumberConfigUpdateRequest(BaseModel):
         if not cleaned:
             raise ValueError("Quotation prefix cannot be blank.")
         return cleaned
+
+
+class QuotationTransitionRequest(BaseModel):
+    """Atomic quotation status transition payload (accepted, rejected, expired)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    target_status: Literal["accepted", "rejected", "expired"]
+    expected_version: int = Field(ge=1)
+    reason: str | None = Field(default=None, max_length=500)
+
+    @field_validator("reason")
+    @classmethod
+    def clean_reason(cls, value: str | None) -> str | None:
+        return clean_optional_text(value)
+
+
+class QuotationFinalizeRequest(BaseModel):
+    """Payload to finalize an editable draft quotation into an immutable sent snapshot."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    expected_version: int = Field(ge=1)
+    template_id: UUID | None = None
+
+
+class QuotationRevisionCreateRequest(BaseModel):
+    """Payload to create a new editable draft revision from an issued quotation."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    expected_version: int = Field(ge=1)
+
+
+class QuotationDuplicateRequest(BaseModel):
+    """Payload to duplicate a quotation into a fresh draft with a new quotation number."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    customer_id: UUID | None = None
+    title: str | None = Field(default=None, max_length=200)
+    project_name: str | None = Field(default=None, max_length=200)
+    reference_number: str | None = Field(default=None, max_length=100)
+    refresh_catalogue_rates: bool = False
+
+    @field_validator("title", "project_name", "reference_number")
+    @classmethod
+    def clean_optional(cls, value: str | None) -> str | None:
+        return clean_optional_text(value)
+
+
+class RecordPaymentRequest(BaseModel):
+    """Authorized payment receipt payload (owner/admin only)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    amount: Decimal
+    payment_date: date | None = None
+    payment_category: PaymentCategory = "advance"
+    payment_method: PaymentMethod = "bank_transfer"
+    reference_number: str | None = Field(default=None, max_length=120)
+    notes: str | None = Field(default=None, max_length=1000)
+    idempotency_key: str = Field(min_length=1, max_length=128)
+
+    @field_validator("amount", mode="before")
+    @classmethod
+    def validate_amount(cls, value: object) -> Decimal:
+        parsed = parse_strict_decimal(
+            value,
+            field_name="amount",
+            min_value=Decimal("0.01"),
+            max_value=Decimal("999999999999.99"),
+        )
+        assert parsed is not None
+        return parsed
+
+    @field_validator("reference_number", "notes")
+    @classmethod
+    def clean_opt(cls, value: str | None) -> str | None:
+        return clean_optional_text(value)
+
+    @field_validator("idempotency_key")
+    @classmethod
+    def clean_idem(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("idempotency_key cannot be blank.")
+        return cleaned
+
+
+class ReversePaymentRequest(BaseModel):
+    """Authorized payment reversal payload (owner/admin only)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    idempotency_key: str = Field(min_length=1, max_length=128)
+    reason: str | None = Field(default=None, max_length=500)
+
+    @field_validator("idempotency_key")
+    @classmethod
+    def clean_idem(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("idempotency_key cannot be blank.")
+        return cleaned
+
+    @field_validator("reason")
+    @classmethod
+    def clean_reason(cls, value: str | None) -> str | None:
+        return clean_optional_text(value)
+
+
+class QuotationPaymentViewerEntryResponse(BaseModel):
+    """Payment ledger entry for viewer role (confidential internal payment notes omitted)."""
+
+    id: UUID
+    company_id: UUID
+    quotation_id: UUID
+    entry_type: PaymentEntryType
+    reversed_payment_id: UUID | None = None
+    amount: Decimal
+    payment_date: date
+    payment_category: PaymentCategory
+    payment_method: PaymentMethod
+    reference_number: str | None = None
+    recorded_by: UUID
+    created_at: datetime
+
+
+class QuotationPaymentEntryResponse(QuotationPaymentViewerEntryResponse):
+    """Full payment ledger entry for editors/admins."""
+
+    notes: str | None = None
+
+
+class QuotationPaymentsListResponse(BaseModel):
+    """Payment ledger plus authoritative received & outstanding totals."""
+
+    quotation_id: UUID
+    grand_total: Decimal
+    requested_advance_amount: Decimal
+    total_received: Decimal
+    outstanding_balance: Decimal
+    items: list[QuotationPaymentEntryResponse | QuotationPaymentViewerEntryResponse]
+
+
+class QuotationPaymentMutationResponse(BaseModel):
+    """Result returned after recording or reversing a quotation payment."""
+
+    quotation_id: UUID
+    payment_id: UUID | None = None
+    reversal_id: UUID | None = None
+    reversed_payment_id: UUID | None = None
+    total_received: Decimal
+    outstanding_balance: Decimal
+    idempotent_replay: bool = False
+
+
+class QuotationActivityEventResponse(BaseModel):
+    """Append-only quotation audit trail entry."""
+
+    id: UUID
+    company_id: UUID
+    quotation_id: UUID
+    event_type: str
+    actor_user_id: UUID
+    metadata: dict[str, object] = Field(default_factory=dict)
+    created_at: datetime
+
+
+class QuotationActivityListResponse(BaseModel):
+    """Ordered activity history for a quotation."""
+
+    items: list[QuotationActivityEventResponse]
+    total: int
+
+
+class QuotationRevisionSummaryResponse(BaseModel):
+    """Revision history node inside a quotation family."""
+
+    id: UUID
+    quotation_number: str
+    revision_number: int
+    status: QuotationStatus
+    is_latest_revision: bool
+    is_finalized: bool
+    is_active: bool
+    grand_total: Decimal
+    total_received: Decimal
+    outstanding_balance: Decimal
+    currency_code: str
+    quotation_date: date
+    created_at: datetime
+    finalized_at: datetime | None = None
+
+
+class QuotationRevisionsListResponse(BaseModel):
+    """Revision history list for a quotation family."""
+
+    root_quotation_id: UUID
+    items: list[QuotationRevisionSummaryResponse]
+
+
+class DashboardCountsResponse(BaseModel):
+    total_quotations: int = 0
+    draft_count: int = 0
+    sent_count: int = 0
+    accepted_count: int = 0
+    rejected_count: int = 0
+    expired_count: int = 0
+    overdue_sent_count: int = 0
+    superseded_count: int = 0
+    archived_count: int = 0
+    acceptance_rate_pct: Decimal | None = None
+
+
+class DashboardCurrencyMetricResponse(BaseModel):
+    currency_code: str
+    quoted_count: int = 0
+    quoted_value: Decimal = DECIMAL_ZERO
+    draft_value: Decimal = DECIMAL_ZERO
+    accepted_count: int = 0
+    accepted_value: Decimal = DECIMAL_ZERO
+    total_received: Decimal = DECIMAL_ZERO
+    outstanding_balance: Decimal = DECIMAL_ZERO
+
+
+class DashboardMonthlyTrendResponse(BaseModel):
+    month: str
+    currency_code: str
+    quotation_count: int = 0
+    accepted_count: int = 0
+    quoted_value: Decimal = DECIMAL_ZERO
+    accepted_value: Decimal = DECIMAL_ZERO
+
+
+class DashboardRecentQuotationResponse(BaseModel):
+    id: UUID
+    quotation_number: str
+    revision_number: int
+    title: str
+    customer_name: str
+    status: QuotationStatus
+    quotation_date: date
+    validity_date: date | None = None
+    currency_code: str
+    grand_total: Decimal
+    total_received: Decimal
+    outstanding_balance: Decimal
+
+
+class DashboardRecentActivityResponse(BaseModel):
+    id: UUID
+    quotation_id: UUID
+    quotation_number: str
+    event_type: str
+    actor_user_id: UUID
+    created_at: datetime
+    metadata: dict[str, object] = Field(default_factory=dict)
+
+
+class QuotationDashboardMetricsResponse(BaseModel):
+    """Real multi-currency tenant-scoped quotation & payment dashboard metrics."""
+
+    business_date: date
+    counts: DashboardCountsResponse
+    currency_metrics: list[DashboardCurrencyMetricResponse] = Field(default_factory=list)
+    monthly_trends: list[DashboardMonthlyTrendResponse] = Field(default_factory=list)
+    recent_quotations: list[DashboardRecentQuotationResponse] = Field(default_factory=list)
+    recent_activity: list[DashboardRecentActivityResponse] = Field(default_factory=list)
 
 
 __all__ = [

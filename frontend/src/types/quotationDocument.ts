@@ -40,6 +40,7 @@ export interface QuotationDocumentTemplateResponse {
   show_discount_column: boolean
   show_gst_column: boolean
   show_gst_breakup: boolean
+  show_advance_balance: boolean
   show_amount_in_words: boolean
   show_payment_terms: boolean
   show_terms_and_conditions: boolean
@@ -91,6 +92,7 @@ export interface QuotationDocumentTemplateCreatePayload {
   show_discount_column: boolean
   show_gst_column: boolean
   show_gst_breakup: boolean
+  show_advance_balance?: boolean
   show_amount_in_words: boolean
   show_payment_terms: boolean
   show_terms_and_conditions: boolean
@@ -168,6 +170,30 @@ export interface DocumentLineItem {
   line_total: string
 }
 
+export interface DocumentPaymentSummaryItem {
+  entry_type: string
+  payment_date: string
+  payment_category: string
+  payment_method: string
+  amount: string
+  reversed_payment_id?: string | null
+}
+
+export interface QuotationSnapshotSummaryResponse {
+  id: string
+  quotation_id: string
+  quotation_version: number
+  revision_number: number
+  quotation_number: string
+  document_generator_version: string
+  pdf_sha256: string
+  pdf_size_bytes: number
+  docx_sha256: string
+  docx_size_bytes: number
+  finalized_at: string
+  finalized_by: string
+}
+
 export interface QuotationDocumentData {
   quotation_id: string
   quotation_number: string
@@ -175,6 +201,9 @@ export interface QuotationDocumentData {
   status: string
   is_active: boolean
   is_draft: boolean
+  is_finalized?: boolean
+  finalized_at?: string | null
+  document_mode?: 'draft_live' | 'finalized_snapshot' | 'balance_statement'
   version: number
   revision_number: number
   title: string
@@ -200,6 +229,12 @@ export interface QuotationDocumentData {
   sgst_amount: string
   igst_amount: string
   grand_total: string
+  requested_advance_type?: string
+  requested_advance_value?: string
+  requested_advance_amount?: string
+  total_received?: string
+  outstanding_balance?: string
+  payments?: DocumentPaymentSummaryItem[]
   amount_in_words: string
   payment_terms: string | null
   terms_and_conditions: string | null

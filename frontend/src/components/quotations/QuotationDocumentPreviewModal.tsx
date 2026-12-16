@@ -5,8 +5,11 @@ import { Card } from '@/components/ui/Card'
 import {
   ApiError,
   assignQuotationTemplate,
+  downloadQuotationBalanceStatementDocx,
+  downloadQuotationBalanceStatementPdf,
   downloadQuotationDocx,
   downloadQuotationPdf,
+  fetchQuotationBalanceStatementPreview,
   fetchQuotationDocumentPreview,
   fetchQuotationTemplates,
 } from '@/lib/api'
@@ -44,6 +47,8 @@ export function QuotationDocumentPreviewModal({
   initialTemplateId,
   expectedVersion = null,
   canAssignTemplate,
+  isFinalized = false,
+  mode = 'standard',
   hasUnsavedChanges = false,
   onClose,
   onTemplateAssigned,
@@ -55,6 +60,8 @@ export function QuotationDocumentPreviewModal({
   initialTemplateId?: string | null
   expectedVersion?: number | null
   canAssignTemplate: boolean
+  isFinalized?: boolean
+  mode?: 'standard' | 'balance_statement'
   hasUnsavedChanges?: boolean
   onClose: () => void
   onTemplateAssigned?: (templateId: string, nextVersion?: number) => void
@@ -71,10 +78,15 @@ export function QuotationDocumentPreviewModal({
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
 
-  const previewRequestKey = `${companyId}:${quotationId}:${selectedTemplateId || 'default'}`
+  const isBalanceStatement = mode === 'balance_statement'
+  const effectiveCanSelectTemplate = !isFinalized && !isBalanceStatement
+  const previewRequestKey = isBalanceStatement
+    ? `${companyId}:${quotationId}:balance-statement`
+    : `${companyId}:${quotationId}:${effectiveCanSelectTemplate ? selectedTemplateId || 'default' : 'finalized'}`
   const loading = loadedKey !== previewRequestKey
 
   useEffect(() => {
+    if (!effectiveCanSelectTemplate) return
     const controller = new AbortController()
     fetchQuotationTemplates(accessToken, companyId, false, controller.signal)
       .then((res) => {
@@ -89,17 +101,25 @@ export function QuotationDocumentPreviewModal({
         // Preview endpoint resolves template independently if list query is transiently delayed
       })
     return () => controller.abort()
-  }, [accessToken, companyId, selectedTemplateId])
+  }, [accessToken, companyId, selectedTemplateId, effectiveCanSelectTemplate])
 
   useEffect(() => {
     const controller = new AbortController()
-    fetchQuotationDocumentPreview(
-      accessToken,
-      companyId,
-      quotationId,
-      selectedTemplateId || null,
-      controller.signal,
-    )
+    const loader = isBalanceStatement
+      ? fetchQuotationBalanceStatementPreview(
+          accessToken,
+          companyId,
+          quotationId,
+          controller.signal,
+        )
+      : fetchQuotationDocumentPreview(
+          accessToken,
+          companyId,
+          quotationId,
+          effectiveCanSelectTemplate ? selectedTemplateId || null : null,
+          controller.signal,
+        )
+    loader
       .then((res) => {
         if (controller.signal.aborted) return
         setPreview(res)
@@ -120,7 +140,7 @@ export function QuotationDocumentPreviewModal({
         if (!controller.signal.aborted) setLoadedKey(previewRequestKey)
       })
     return () => controller.abort()
-  }, [accessToken, companyId, quotationId, selectedTemplateId, previewRequestKey])
+  }, [accessToken, companyId, quotationId, selectedTemplateId, previewRequestKey, isBalanceStatement, effectiveCanSelectTemplate])
 
   const handleDownload = async (format: 'pdf' | 'docx') => {
     if (hasUnsavedChanges) return
@@ -128,22 +148,41 @@ export function QuotationDocumentPreviewModal({
     setNotice(null)
     setDownloading(format)
     try {
-      if (format === 'pdf') {
-        await downloadQuotationPdf(
-          accessToken,
-          companyId,
-          quotationId,
-          quotationNumber,
-          selectedTemplateId || null,
-        )
+      if (isBalanceStatement) {
+        if (format === 'pdf') {
+          await downloadQuotationBalanceStatementPdf(
+            accessToken,
+            companyId,
+            quotationId,
+            quotationNumber,
+          )
+        } else {
+          await downloadQuotationBalanceStatementDocx(
+            accessToken,
+            companyId,
+            quotationId,
+            quotationNumber,
+          )
+        }
       } else {
-        await downloadQuotationDocx(
-          accessToken,
-          companyId,
-          quotationId,
-          quotationNumber,
-          selectedTemplateId || null,
-        )
+        const tplArg = effectiveCanSelectTemplate ? selectedTemplateId || null : null
+        if (format === 'pdf') {
+          await downloadQuotationPdf(
+            accessToken,
+            companyId,
+            quotationId,
+            quotationNumber,
+            tplArg,
+          )
+        } else {
+          await downloadQuotationDocx(
+            accessToken,
+            companyId,
+            quotationId,
+            quotationNumber,
+            tplArg,
+          )
+        }
       }
     } catch (err: unknown) {
       setError(
@@ -254,10 +293,18 @@ export function QuotationDocumentPreviewModal({
               id="quote-doc-preview-title"
               className="text-lg font-semibold text-slate-900"
             >
-              Document Preview — {quotationNumber}
+              {isBalanceStatement
+                ? `Current Balance & Payment Statement — ${quotationNumber}`
+                : isFinalized
+                  ? `Finalized Document Snapshot — ${quotationNumber}`
+                  : `Document Preview — ${quotationNumber}`}
             </h2>
             <p className="text-xs text-slate-600">
-              Customer-facing quotation preview using authoritative persisted totals. Internal notes and purchase costs are excluded.
+              {isBalanceStatement
+                ? 'Customer-safe balance and payment statement generated separately from the immutable quotation snapshot. Internal payment notes are excluded.'
+                : isFinalized
+                  ? 'Immutable finalized snapshot captured at issuance. Downloads stream the exact verified PDF and Word files.'
+                  : 'Customer-facing quotation preview using authoritative persisted totals. Internal notes and purchase costs are excluded.'}
             </p>
           </div>
           <Button type="button" variant="outline" size="sm" onClick={onClose}>
@@ -268,38 +315,48 @@ export function QuotationDocumentPreviewModal({
         {/* Action & Template Selection Bar */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-3 bg-white">
           <div className="flex flex-wrap items-center gap-2">
-            <label
-              htmlFor="preview-template-select"
-              className="text-xs font-medium text-slate-700"
-            >
-              Template:
-            </label>
-            <select
-              id="preview-template-select"
-              value={selectedTemplateId}
-              onChange={(e) => {
-                setNotice(null)
-                setSelectedTemplateId(e.target.value)
-              }}
-              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900"
-            >
-              {templates.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.name} ({t.paper_size}){t.is_default ? ' — Default' : ''}
-                </option>
-              ))}
-            </select>
-            {canAssignTemplate && selectedTemplateId && (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                loading={assigning}
-                disabled={hasUnsavedChanges}
-                onClick={() => void handleAssignTemplate()}
-              >
-                Use for Quote
-              </Button>
+            {effectiveCanSelectTemplate ? (
+              <>
+                <label
+                  htmlFor="preview-template-select"
+                  className="text-xs font-medium text-slate-700"
+                >
+                  Template:
+                </label>
+                <select
+                  id="preview-template-select"
+                  value={selectedTemplateId}
+                  onChange={(e) => {
+                    setNotice(null)
+                    setSelectedTemplateId(e.target.value)
+                  }}
+                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900"
+                >
+                  {templates.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name} ({t.paper_size}){t.is_default ? ' — Default' : ''}
+                    </option>
+                  ))}
+                </select>
+                {canAssignTemplate && selectedTemplateId && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    loading={assigning}
+                    disabled={hasUnsavedChanges}
+                    onClick={() => void handleAssignTemplate()}
+                  >
+                    Use for Quote
+                  </Button>
+                )}
+              </>
+            ) : (
+              <span className="inline-flex items-center rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-700">
+                {isBalanceStatement
+                  ? 'Current Balance & Payment Statement'
+                  : 'Locked Issued Snapshot'}
+              </span>
             )}
           </div>
 
@@ -821,8 +878,95 @@ export function QuotationDocumentPreviewModal({
                       {formatDocMoney(doc.grand_total, doc.currency_code)}
                     </span>
                   </div>
+                  {(tpl.show_advance_balance ?? true) &&
+                    Number(doc.requested_advance_amount ?? 0) > 0 && (
+                      <div className="flex justify-between px-3 py-1.5 border-t border-slate-200 bg-slate-50">
+                        <span className="text-slate-700">
+                          Requested Advance
+                          {doc.requested_advance_type === 'percentage'
+                            ? ` (${Number(doc.requested_advance_value ?? 0)}%)`
+                            : ''}
+                        </span>
+                        <span className="font-medium">
+                          {formatDocMoney(
+                            doc.requested_advance_amount ?? '0.00',
+                            doc.currency_code,
+                          )}
+                        </span>
+                      </div>
+                    )}
+                  {isBalanceStatement && (
+                    <>
+                      <div className="flex justify-between px-3 py-1.5 border-t border-slate-200">
+                        <span className="text-slate-600">Net Received</span>
+                        <span className="font-medium text-emerald-700">
+                          {formatDocMoney(
+                            doc.total_received ?? '0.00',
+                            doc.currency_code,
+                          )}
+                        </span>
+                      </div>
+                      <div className="flex justify-between px-3 py-1.5 border-t border-slate-200 bg-amber-50 font-semibold">
+                        <span className="text-slate-900">Outstanding Balance</span>
+                        <span className="text-slate-900">
+                          {formatDocMoney(
+                            doc.outstanding_balance ?? doc.grand_total,
+                            doc.currency_code,
+                          )}
+                        </span>
+                      </div>
+                    </>
+                  )}
                 </div>
               </div>
+
+              {isBalanceStatement && (
+                <div className="rounded border border-slate-200 overflow-hidden text-xs">
+                  <div className="bg-slate-100 px-3 py-2 font-semibold text-slate-900">
+                    Recorded Payment &amp; Reversal Ledger
+                  </div>
+                  {(doc.payments ?? []).length === 0 ? (
+                    <div className="px-3 py-3 text-slate-500">
+                      No payments recorded against this quotation yet.
+                    </div>
+                  ) : (
+                    <table className="w-full text-left border-collapse">
+                      <thead>
+                        <tr className="border-b border-slate-200 bg-slate-50 text-slate-600">
+                          <th className="px-3 py-1.5">Date</th>
+                          <th className="px-3 py-1.5">Type</th>
+                          <th className="px-3 py-1.5">Category</th>
+                          <th className="px-3 py-1.5">Method</th>
+                          <th className="px-3 py-1.5 text-right">Amount</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {(doc.payments ?? []).map((pay, idx) => (
+                          <tr
+                            key={`${pay.payment_date}-${idx}`}
+                            className="border-b border-slate-100 last:border-b-0"
+                          >
+                            <td className="px-3 py-1.5">{pay.payment_date}</td>
+                            <td className="px-3 py-1.5 uppercase font-medium">
+                              {pay.entry_type}
+                            </td>
+                            <td className="px-3 py-1.5 capitalize">
+                              {pay.payment_category}
+                            </td>
+                            <td className="px-3 py-1.5 capitalize">
+                              {pay.payment_method.replace('_', ' ')}
+                            </td>
+                            <td className="px-3 py-1.5 text-right font-medium">
+                              {pay.entry_type === 'reversal' ? '-' : ''}
+                              {formatDocMoney(pay.amount, doc.currency_code)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
+                </div>
+              )}
 
               {/* Bottom Terms & Signatory */}
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-3 pt-2 border-t border-slate-200 text-xs">

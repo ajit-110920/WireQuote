@@ -506,3 +506,51 @@
   7. Historical branding consistency (preserving company profile & asset snapshots across finalized revisions).
   8. **Frontend bundle optimization** (production build currently emits `dist/assets/index-BHbBcGMA.js` at `760.78 kB` / `196.60 kB` gzip above Vite's `500 kB` chunk advisory).
 - Stopping here before **Milestone 3.6** pending user approval.
+
+---
+
+### Milestone 3.6: Quotation Management, Lifecycle, Payments & Phase 3 Finalization (Completed — Live Verified)
+
+**Status:** Completed (Migrations `0001`–`0014` Applied & Verified in Supabase; Live Regression Suite Passed)
+**Date:** 2026-12-16
+
+#### Completed Tasks
+
+1. **Additive SQL Migrations, HMAC Attestation & Verification Suite (`0012`, `0013`, `0014`, `verify_milestone_3_6.sql`, `verify_0014_quotation_lifecycle_constraint_fix.sql`)**
+   - Applied `supabase/migrations/0012_quotation_lifecycle_advance_payments.sql`: adds `companies.timezone` (`'Asia/Kolkata'` default + `pg_timezone_names` validation + `get_company_business_date(uuid)`), tightens `chk_quotations_status` (`draft|sent|accepted|rejected|expired|superseded`) migrating legacy `approved`/`archived` rows cleanly, adds revision lineage (`root_quotation_id`, `parent_quotation_id`, `superseded_by_quotation_id`, `is_latest_revision`), requested advance & payment balance fields + DB math constraints (`chk_quotations_requested_advance_math`, `chk_quotations_payment_balance_math`), append-only RLS `SELECT`-only `quotation_payments` and `quotation_activity_events`, `guard_non_draft_quotation_children()`, and atomic `SECURITY DEFINER SET search_path = ''` RPCs (`transition_quotation_status`, `create_quotation_revision`, `record_quotation_payment`, `reverse_quotation_payment`, `get_quotation_dashboard_metrics`).
+   - Applied `supabase/migrations/0013_quotation_immutable_snapshots.sql`: adds `quotation_document_templates.show_advance_balance`, dedicated private `quotation-documents` bucket, `private.document_signing_secrets` (with RLS enabled and locked away from `anon`/`authenticated`), bounded `public.quotation_finalization_attempts` (max 3 active/uncleaned attempts per quotation, 15-minute TTL, Storage API cleanup RPCs), canonical-JSON HMAC-SHA256 verification (`private._verify_attestation_hmac` + `public._canonical_json_text`), append-only `quotation_document_snapshots`, attempt-bound write-once Storage RLS, and `finalize_and_issue_quotation(...)`.
+   - Applied `supabase/migrations/0014_quotation_lifecycle_constraint_fix.sql`: drops the incompatible legacy `quotations_status_check` constraint from `0008` while preserving `chk_quotations_status` (`0012`) so `'accepted'` transitions succeed without loosening validation.
+   - Executed pre-migration audits, `0012`, `0013`, `0014`, signing secret configuration, `verify_0014_quotation_lifecycle_constraint_fix.sql` (Parts A & B), and `verify_milestone_3_6.sql` (Parts A & B) cleanly in Supabase SQL Editor.
+
+2. **Backend Lifecycle, HMAC Attestation, Payment Ledger & Multi-Currency Dashboard APIs**
+   - Implemented `backend/app/services/quotation_attestation.py` (deterministic canonical JSON + HMAC-SHA256 matching PostgreSQL byte-for-byte), extended `quotation_calculator.py`, `schemas/tenant.py`, `schemas/quotation.py`, `schemas/quotation_document.py`, and `services/supabase_rest.py` (including safe `delete_storage_object` 400/404 handling for idempotent cleanup), and added `tzdata==2026.6` to `backend/requirements.txt` for cross-platform Windows/Linux `ZoneInfo("Asia/Kolkata")` validation.
+   - Added `/api/v1/quotations/dashboard-metrics`, `/{id}/finalize`, `/{id}/finalize/cleanup`, `/{id}/transition`, `/{id}/revisions`, `/{id}/duplicate`, `/{id}/payments`, `/{id}/payments/{pid}/reverse`, `/{id}/activity`, `/{id}/snapshot`, and `/quotations/{id}/documents/balance-summary/{preview|pdf|docx}`, plus re-download SHA-256 verification on upload and retrieval.
+
+3. **Frontend Management UI, State Reliability & Bundle Optimization**
+   - Implemented route-based `React.lazy`/`Suspense` splitting in `frontend/src/App.tsx` and Vite/Rolldown vendor chunking in `frontend/vite.config.ts`.
+   - Upgraded `DashboardPage.tsx` (per-currency metrics separating quoted, accepted commitment, received, and outstanding balances), `QuotationsPage.tsx` (lifecycle, customer, date range, revision scope filters, balance sort, duplication modal), `QuotationEditorPage.tsx` + `QuotationManagementPanel.tsx` (requested advance, finalize lock, immediate preloaded detail hydration on create, lifecycle transitions, payment & reversal ledger, revisions, activity timeline, SHA-256 snapshot card, separate balance statements), `DocumentTemplatesPage.tsx` (`show_advance_balance`), `QuotationDocumentPreviewModal.tsx`, and `CompanySettingsPage.tsx` (IANA business `timezone`), plus hardened `TenantContext.selectCompany()` so re-selecting the active company cannot clear `fetchedCompany` without reloading.
+   - Updated `scripts/run-all-tests.ps1` to run independent `live_supabase` `pytest` and `chromium-mocked` Playwright concurrently during `-IncludeLiveE2E` while keeping all live Supabase suites strictly serial within the `600s` deadline.
+   - Updated documentation (`docs/QUOTATION_LIFECYCLE.md`, `docs/QUOTATION_PAYMENT_TRACKING.md`, `docs/QUOTATION_CALCULATION_ENGINE.md`, `docs/QUOTATION_DOCUMENT_GENERATION.md`, `ARCHITECTURE.md`, `PROJECT_REQUIREMENTS.md`).
+
+4. **Production Bundle Performance Metrics (`npm run build` — `tsc -b && vite build`, `1.75s`, 114 modules)**
+   - **Initial application chunk (`dist/assets/index-B4j9G_DR.js`):** `48.75 kB` (`gzip: 12.19 kB`)
+   - **Initial route total required JS (4 entry/preload scripts in `dist/index.html`):** `525.89 kB` raw (`151.19 kB` gzip) — `index-B4j9G_DR.js` (`48.75 kB`), `rolldown-runtime-Dl_DZoUm.js` (`0.59 kB` / `0.35 kB` gzip), `vendor-react-C1oM-7e_.js` (`257.67 kB` / `81.88 kB` gzip), `vendor-supabase-CvFWsudI.js` (`218.88 kB` / `56.77 kB` gzip), plus CSS (`35.80 kB` / `7.08 kB` gzip).
+   - **Largest production chunk:** `dist/assets/vendor-react-C1oM-7e_.js` (`257.67 kB` / `81.88 kB` gzip); largest route chunk: `dist/assets/QuotationEditorPage-BGGhQdos.js` (`60.06 kB` / `13.43 kB` gzip).
+   - **Build warnings:** `0` (prior `500+ kB` Vite chunk advisory completely eliminated).
+
+5. **Final Complete Live Regression & Security Verification (`.\scripts\run-all-tests.ps1 -IncludeLiveE2E`)**
+   - **Total Run Duration:** `566.4s` (`9m 26s`, exit code `0`, within `600s` overall deadline)
+   - **Backend `pytest` (offline `-m "not live_supabase"`):** **99 passed, 8 deselected, 0 failed, 0 skipped** (`18.84s` — includes `test_quotation_attestation.py`, `0012`/`0013`/`0014` static checks, calculator & PL/pgSQL parity, ReportLab/DOCX, RBAC, duplicate concurrency)
+   - **Backend `pytest` (live `-m live_supabase`):** **8 passed, 99 deselected, 0 failed, 0 skipped** (`233.30s` / `3m 53s` — live Supabase parity for Python/PostgreSQL HMAC & canonical JSON, forged/expired attestation rejection, `quotation-documents` upload/delete protection, abandoned cleanup via Storage API, historical branding freeze, `0014` `sent -> accepted` transition, idempotent & concurrent payments, viewer note isolation, archived immutability, deferred `sent -> superseded` revision, duplicate & dashboard metrics, cross-tenant isolation)
+   - **Frontend Lint (`oxlint`):** **0 warnings, 0 errors** (`724ms`, 95 files, 116 rules)
+   - **Frontend Unit/Integration (`vitest run`):** **14 files passed, 52 tests passed, 0 failed, 0 skipped** (`35.63s`)
+   - **Frontend Production Build (`tsc -b && vite build`):** **Succeeded** (`1.75s`, `0` warnings)
+   - **Playwright Chromium Mocked E2E (`chromium-mocked`):** **14 passed, 0 failed, 0 skipped** (`3.1m`)
+   - **Playwright Chromium Live E2E (`chromium-live`):** **9 passed, 0 failed, 0 skipped, 0 blocked** (`4.0m`)
+   - **Total Automated Tests Passed:** **182 passed (`107` backend `pytest` + `52` Vitest + `23` Playwright Chromium), 0 failed, 0 skipped, 0 blocked**
+   - **Git Exclusion & Credential Safety:** Verified `.env`, `backend/.env`, `frontend/.env`, `frontend/.env.e2e`, `backend/samples/`, `test-results/`, `playwright-report/`, and external contractor documents (`E:\WireQuote-References\all_quotations`) remain untracked and excluded via `.gitignore`; zero signing secrets or `service_role` keys committed or exposed.
+
+6. **Remaining Limitations & Phase 3 Completion Status**
+   - DOCX visual layout verification relies on automated OOXML XML structural inspection (`zipfile` + `lxml.etree` + `python-docx`); desktop Microsoft Word COM automation remains intentionally excluded.
+   - Finalization records quotation status (`sent`) inside WireQuote with audit event `delivery_mode: "status_recorded_only"`; external email/WhatsApp sending is deferred beyond Phase 3.
+   - All Phase 3 milestones (**3.1–3.6**) and migrations (**0001–0014**) are complete and live-verified. Stopping cleanly before **Phase 4 (AI-Assisted Quotation Extraction & Generation)** pending user approval.

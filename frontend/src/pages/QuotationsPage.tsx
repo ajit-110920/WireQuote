@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { DashboardLayout } from '@/components/layout/DashboardLayout'
 import { QuotationDocumentPreviewModal } from '@/components/quotations/QuotationDocumentPreviewModal'
+import { QuotationDuplicateModal } from '@/components/quotations/QuotationDuplicateModal'
 import { QuotationNumberingModal } from '@/components/quotations/QuotationNumberingModal'
 import { Alert } from '@/components/ui/Alert'
 import { Button } from '@/components/ui/Button'
@@ -13,13 +14,16 @@ import {
   archiveQuotation,
   downloadQuotationDocx,
   downloadQuotationPdf,
+  fetchCustomers,
   fetchQuotationNumbering,
   fetchQuotations,
   restoreQuotation,
 } from '@/lib/api'
+import type { CustomerResponse } from '@/types/customer'
 import type {
   QuotationNumberConfigResponse,
   QuotationSortField,
+  QuotationStatus,
   QuotationStatusFilter,
   QuotationSummaryResponse,
   SortDirection,
@@ -60,8 +64,14 @@ function QuotationsWorkspace({
   const [searchInput, setSearchInput] = useState('')
   const [searchQuery, setSearchQuery] = useState('')
   const [statusFilter, setStatusFilter] = useState<QuotationStatusFilter>('active')
+  const [quoteStatusFilter, setQuoteStatusFilter] = useState<QuotationStatus | ''>('')
+  const [customerFilter, setCustomerFilter] = useState('')
+  const [dateFrom, setDateFrom] = useState('')
+  const [dateTo, setDateTo] = useState('')
+  const [revisionScope, setRevisionScope] = useState<'all' | 'latest_only'>('all')
   const [sortBy, setSortBy] = useState<QuotationSortField>('quotation_date')
   const [sortDir, setSortDir] = useState<SortDirection>('desc')
+  const [customers, setCustomers] = useState<CustomerResponse[]>([])
 
   const [loadedKey, setLoadedKey] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -73,12 +83,31 @@ function QuotationsWorkspace({
     useState<QuotationSummaryResponse | null>(null)
   const [previewTarget, setPreviewTarget] =
     useState<QuotationSummaryResponse | null>(null)
+  const [duplicateTarget, setDuplicateTarget] =
+    useState<QuotationSummaryResponse | null>(null)
   const [downloadingKey, setDownloadingKey] = useState<string | null>(null)
   const [mutatingId, setMutatingId] = useState<string | null>(null)
   const [reloadNonce, setReloadNonce] = useState(0)
 
-  const requestKey = `${companyId}:${page}:${searchQuery}:${statusFilter}:${sortBy}:${sortDir}:${reloadNonce}`
+  const requestKey = `${companyId}:${page}:${searchQuery}:${statusFilter}:${quoteStatusFilter}:${customerFilter}:${dateFrom}:${dateTo}:${revisionScope}:${sortBy}:${sortDir}:${reloadNonce}`
   const loading = loadedKey !== requestKey
+
+  useEffect(() => {
+    const controller = new AbortController()
+    fetchCustomers(
+      accessToken,
+      companyId,
+      { page: 1, pageSize: 100, status: 'active', sortBy: 'name', sortDir: 'asc' },
+      controller.signal,
+    )
+      .then((res) => {
+        if (!controller.signal.aborted) setCustomers(res.items)
+      })
+      .catch(() => {
+        // Customer filter lookup stays optional
+      })
+    return () => controller.abort()
+  }, [accessToken, companyId])
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -99,6 +128,11 @@ function QuotationsWorkspace({
           page_size: PAGE_SIZE,
           search: searchQuery || undefined,
           status: statusFilter,
+          quote_status: quoteStatusFilter,
+          customer_id: customerFilter || undefined,
+          date_from: dateFrom || undefined,
+          date_to: dateTo || undefined,
+          revision_scope: revisionScope,
           sort_by: sortBy,
           sort_dir: sortDir,
         },
@@ -124,7 +158,21 @@ function QuotationsWorkspace({
         }
       })
     return () => controller.abort()
-  }, [accessToken, companyId, page, searchQuery, statusFilter, sortBy, sortDir, requestKey])
+  }, [
+    accessToken,
+    companyId,
+    page,
+    searchQuery,
+    statusFilter,
+    quoteStatusFilter,
+    customerFilter,
+    dateFrom,
+    dateTo,
+    revisionScope,
+    sortBy,
+    sortDir,
+    requestKey,
+  ])
 
   const handleConfirmArchive = async () => {
     if (!archiveTarget) return
@@ -178,7 +226,7 @@ function QuotationsWorkspace({
           companyId,
           quote.id,
           quote.quotation_number,
-          quote.template_id ?? null,
+          quote.is_finalized ? null : (quote.template_id ?? null),
         )
       } else {
         await downloadQuotationDocx(
@@ -186,7 +234,7 @@ function QuotationsWorkspace({
           companyId,
           quote.id,
           quote.quotation_number,
-          quote.template_id ?? null,
+          quote.is_finalized ? null : (quote.template_id ?? null),
         )
       }
     } catch (err: unknown) {
@@ -283,6 +331,77 @@ function QuotationsWorkspace({
             </select>
 
             <select
+              aria-label="Filter lifecycle stage"
+              value={quoteStatusFilter}
+              onChange={(e) => {
+                setPage(1)
+                setQuoteStatusFilter(e.target.value as QuotationStatus | '')
+              }}
+              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+            >
+              <option value="">All Lifecycle Stages</option>
+              <option value="draft">Draft</option>
+              <option value="sent">Sent</option>
+              <option value="accepted">Accepted</option>
+              <option value="rejected">Rejected</option>
+              <option value="expired">Expired</option>
+              <option value="superseded">Superseded</option>
+            </select>
+
+            {customers.length > 0 && (
+              <select
+                aria-label="Filter by customer"
+                value={customerFilter}
+                onChange={(e) => {
+                  setPage(1)
+                  setCustomerFilter(e.target.value)
+                }}
+                className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 max-w-[190px]"
+              >
+                <option value="">All Customers</option>
+                {customers.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.business_name ? `${c.name} (${c.business_name})` : c.name}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            <select
+              aria-label="Filter revisions"
+              value={revisionScope}
+              onChange={(e) => {
+                setPage(1)
+                setRevisionScope(e.target.value as 'all' | 'latest_only')
+              }}
+              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+            >
+              <option value="all">All Revisions</option>
+              <option value="latest_only">Latest Revision Only</option>
+            </select>
+
+            <input
+              type="date"
+              aria-label="Quote date from"
+              value={dateFrom}
+              onChange={(e) => {
+                setPage(1)
+                setDateFrom(e.target.value)
+              }}
+              className="rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900"
+            />
+            <input
+              type="date"
+              aria-label="Quote date to"
+              value={dateTo}
+              onChange={(e) => {
+                setPage(1)
+                setDateTo(e.target.value)
+              }}
+              className="rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900"
+            />
+
+            <select
               aria-label="Sort quotations"
               value={`${sortBy}:${sortDir}`}
               onChange={(e) => {
@@ -302,6 +421,8 @@ function QuotationsWorkspace({
               <option value="quotation_number:asc">Quote Number (A-Z)</option>
               <option value="grand_total:desc">Grand Total (High-Low)</option>
               <option value="grand_total:asc">Grand Total (Low-High)</option>
+              <option value="outstanding_balance:desc">Outstanding Balance (High-Low)</option>
+              <option value="outstanding_balance:asc">Outstanding Balance (Low-High)</option>
             </select>
           </div>
         </div>
@@ -333,7 +454,7 @@ function QuotationsWorkspace({
                   <th className="px-3 py-2.5">Customer</th>
                   <th className="px-3 py-2.5">Date</th>
                   <th className="px-3 py-2.5">Status</th>
-                  <th className="px-3 py-2.5 text-right">Grand Total</th>
+                  <th className="px-3 py-2.5 text-right">Total &amp; Balance</th>
                   <th className="px-3 py-2.5 text-right">Actions</th>
                 </tr>
               </thead>
@@ -375,15 +496,36 @@ function QuotationsWorkspace({
                       <span
                         className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-medium capitalize ${
                           quote.is_active
-                            ? 'bg-amber-50 text-amber-800 border border-amber-200'
+                            ? quote.status === 'accepted'
+                              ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                              : quote.status === 'sent'
+                                ? 'bg-sky-50 text-sky-800 border border-sky-200'
+                                : quote.status === 'rejected'
+                                  ? 'bg-rose-50 text-rose-800 border border-rose-200'
+                                  : quote.status === 'superseded' || quote.status === 'expired'
+                                    ? 'bg-slate-100 text-slate-600 border border-slate-300'
+                                    : 'bg-amber-50 text-amber-800 border border-amber-200'
                             : 'bg-slate-100 text-slate-600 border border-slate-200'
                         }`}
                       >
                         {quote.is_active ? quote.status : 'archived'}
                       </span>
+                      {quote.revision_number > 1 && (
+                        <span className="ml-1 inline-flex rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
+                          R{quote.revision_number}
+                        </span>
+                      )}
                     </td>
-                    <td className="px-3 py-3 text-right font-semibold text-slate-900 whitespace-nowrap">
-                      {formatMoney(quote.grand_total, quote.currency_code)}
+                    <td className="px-3 py-3 text-right whitespace-nowrap">
+                      <div className="font-semibold text-slate-900">
+                        {formatMoney(quote.grand_total, quote.currency_code)}
+                      </div>
+                      {Number(quote.total_received || 0) > 0 && (
+                        <div className="text-[11px] text-emerald-700">
+                          Rec: {formatMoney(quote.total_received, quote.currency_code)} • Bal:{' '}
+                          {formatMoney(quote.outstanding_balance, quote.currency_code)}
+                        </div>
+                      )}
                     </td>
                     <td className="px-3 py-3 text-right whitespace-nowrap">
                       <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
@@ -415,13 +557,25 @@ function QuotationsWorkspace({
                         >
                           Word
                         </Button>
+                        {canEdit && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => setDuplicateTarget(quote)}
+                          >
+                            Duplicate
+                          </Button>
+                        )}
                         <Button
                           type="button"
                           variant="outline"
                           size="sm"
                           onClick={() => navigate(`/quotations/${quote.id}`)}
                         >
-                          {canEdit && quote.is_active ? 'Edit Draft' : 'View'}
+                          {canEdit && quote.is_active && quote.status === 'draft' && !quote.is_finalized
+                            ? 'Edit Draft'
+                            : 'View'}
                         </Button>
                         {canArchiveOrConfigure && quote.is_active && (
                           <Button
@@ -506,7 +660,13 @@ function QuotationsWorkspace({
           quotationNumber={previewTarget.quotation_number}
           initialTemplateId={previewTarget.template_id ?? null}
           expectedVersion={previewTarget.version}
-          canAssignTemplate={canEdit && previewTarget.is_active}
+          canAssignTemplate={
+            canEdit &&
+            previewTarget.is_active &&
+            previewTarget.status === 'draft' &&
+            !previewTarget.is_finalized
+          }
+          isFinalized={previewTarget.is_finalized}
           onClose={() => setPreviewTarget(null)}
           onTemplateAssigned={(tplId, nextVersion) => {
             setPreviewTarget((prev) =>
@@ -519,6 +679,23 @@ function QuotationsWorkspace({
                 : prev,
             )
             setReloadNonce((n) => n + 1)
+          }}
+        />
+      )}
+
+      {duplicateTarget && (
+        <QuotationDuplicateModal
+          accessToken={accessToken}
+          companyId={companyId}
+          sourceQuote={duplicateTarget}
+          onClose={() => setDuplicateTarget(null)}
+          onDuplicated={(created) => {
+            setDuplicateTarget(null)
+            navigate(`/quotations/${created.id}`, {
+              state: {
+                notice: `Duplicated ${duplicateTarget.quotation_number} into new draft ${created.quotation_number}.`,
+              },
+            })
           }}
         />
       )}
