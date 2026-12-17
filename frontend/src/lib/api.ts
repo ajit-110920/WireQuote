@@ -5,6 +5,13 @@ import type {
   CompanyUpdatePayload,
 } from '@/types/auth'
 import type {
+  AISmokeTestResponse,
+  AIStatusResponse,
+  AIUsageResponse,
+  CompanyAISettingsResponse,
+  CompanyAISettingsUpdatePayload,
+} from '@/types/ai'
+import type {
   CustomerCreatePayload,
   CustomerListParams,
   CustomerListResponse,
@@ -1579,4 +1586,63 @@ export async function downloadQuotationBalanceStatementDocx(
     `${safeBase}-balance-statement.docx`,
     'Failed to download balance statement Word document',
   )
+}
+
+export async function fetchAiStatus(
+  accessToken: string,
+  companyId: string,
+  signal?: AbortSignal,
+): Promise<AIStatusResponse> {
+  return requestJson<AIStatusResponse>('/api/v1/ai/status', {
+    method: 'GET',
+    accessToken,
+    companyId,
+    fallbackError: 'Failed to load AI infrastructure status',
+    signal,
+  })
+}
+
+export async function fetchAiUsage(
+  accessToken: string,
+  companyId: string,
+  limit = 10,
+  signal?: AbortSignal,
+): Promise<AIUsageResponse> {
+  return requestJson<AIUsageResponse>(`/api/v1/ai/usage?limit=${limit}`, {
+    method: 'GET',
+    accessToken,
+    companyId,
+    fallbackError: 'Failed to load AI usage metrics',
+    signal,
+  })
+}
+
+export async function updateAiSettings(
+  accessToken: string,
+  companyId: string,
+  payload: CompanyAISettingsUpdatePayload,
+  signal?: AbortSignal,
+): Promise<CompanyAISettingsResponse> {
+  return requestJson<CompanyAISettingsResponse>('/api/v1/ai/settings', {
+    method: 'PATCH',
+    accessToken,
+    companyId,
+    body: payload,
+    fallbackError: 'Failed to update AI settings',
+    signal,
+  })
+}
+
+export async function runAiSmokeTest(
+  accessToken: string,
+  companyId: string,
+  signal?: AbortSignal,
+): Promise<AISmokeTestResponse> {
+  return requestJson<AISmokeTestResponse>('/api/v1/ai/smoke-test', {
+    method: 'POST',
+    accessToken,
+    companyId,
+    fallbackError: 'AI connectivity check failed',
+    signal,
+  })
 }

@@ -2,10 +2,28 @@
 
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BASE_DIR = Path(__file__).resolve().parents[2]
+
+DEPRECATED_GEMINI_MODEL_PREFIXES: tuple[str, ...] = (
+    "gemini-1.0",
+    "gemini-1.5",
+    "gemini-2.0",
+    "gemini-2.5",
+    "gemini-4-argon",
+    "text-embedding-004",
+)
+
+
+def _is_deprecated_ai_model(model_name: str) -> bool:
+    normalized = model_name.strip().lower()
+    if normalized.startswith("models/"):
+        normalized = normalized[len("models/") :]
+    return any(normalized.startswith(prefix) for prefix in DEPRECATED_GEMINI_MODEL_PREFIXES)
 
 
 class Settings(BaseSettings):
@@ -30,11 +48,62 @@ class Settings(BaseSettings):
     quotation_attestation_secret: str | None = None
     quotation_attestation_ttl_seconds: int = 300
 
+    # Server-only AI infrastructure settings (Milestone 4.1; never expose keys to frontend)
+    ai_enabled: bool = False
+    ai_provider: Literal["gemini"] = "gemini"
+    gemini_api_key: str | None = Field(default=None, repr=False)
+    ai_generation_model: str = "gemini-4-hydrogen"
+    ai_embedding_model: str = "gemini-embedding-001"
+    ai_request_timeout_seconds: float = Field(default=30.0, ge=1.0, le=120.0)
+    ai_total_timeout_seconds: float = Field(default=90.0, ge=5.0, le=300.0)
+    ai_max_retries: int = Field(default=3, ge=0, le=5)
+    ai_max_output_tokens: int = Field(default=2048, ge=64, le=65536)
+    ai_max_input_tokens: int = Field(default=16384, ge=256, le=1048576)
+    ai_max_response_bytes: int = Field(default=65536, ge=1024, le=1048576)
+
+    # Dedicated server-only AI usage attestation secret (isolated from QUOTATION_ATTESTATION_SECRET)
+    ai_usage_attestation_key_id: str = "ai-v1"
+    ai_usage_attestation_secret: str | None = Field(default=None, repr=False)
+    ai_usage_attestation_ttl_seconds: int = Field(default=300, ge=60, le=900)
+
     model_config = SettingsConfigDict(
         env_file=BASE_DIR / ".env",
         env_file_encoding="utf-8",
         extra="ignore",
     )
+
+    @field_validator("ai_provider", mode="before")
+    @classmethod
+    def _normalize_ai_provider(cls, value: object) -> str:
+        if not isinstance(value, str):
+            raise ValueError("AI_PROVIDER must be a string.")
+        return value.strip().lower()
+
+    @field_validator("ai_generation_model", "ai_embedding_model")
+    @classmethod
+    def _validate_ai_model_identifier(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned or len(cleaned) > 120:
+            raise ValueError("AI model identifier must be 1..120 non-whitespace characters.")
+        if any(ch.isspace() for ch in cleaned):
+            raise ValueError("AI model identifier cannot contain whitespace.")
+        if _is_deprecated_ai_model(cleaned):
+            raise ValueError(
+                f"Configured AI model '{cleaned}' is deprecated. Use a supported Gemini 3/4 or gemini-embedding model."
+            )
+        return cleaned
+
+    @model_validator(mode="after")
+    def _validate_ai_bounds(self) -> "Settings":
+        if self.ai_max_output_tokens > self.ai_max_input_tokens * 4:
+            raise ValueError(
+                "AI_MAX_OUTPUT_TOKENS exceeds reasonable bounds relative to AI_MAX_INPUT_TOKENS."
+            )
+        if self.ai_total_timeout_seconds < self.ai_request_timeout_seconds:
+            raise ValueError(
+                "AI_TOTAL_TIMEOUT_SECONDS must be greater than or equal to AI_REQUEST_TIMEOUT_SECONDS."
+            )
+        return self
 
     @property
     def cors_origin_list(self) -> list[str]:
@@ -79,6 +148,35 @@ class Settings(BaseSettings):
             and self.supabase_publishable_key
             and self.supabase_publishable_key.strip()
         )
+
+    @property
+    def normalized_gemini_api_key(self) -> str | None:
+        """Return trimmed Gemini API key or None if unset."""
+        if not self.gemini_api_key:
+            return None
+        cleaned = self.gemini_api_key.strip()
+        return cleaned or None
+
+    @property
+    def is_ai_provider_configured(self) -> bool:
+        """Return True when the active AI provider has server credentials configured."""
+        if self.ai_provider == "gemini":
+            return bool(self.normalized_gemini_api_key)
+        return False
+
+    @property
+    def is_ai_available(self) -> bool:
+        """Return True when platform AI is both enabled and configured."""
+        return bool(self.ai_enabled and self.is_ai_provider_configured)
+
+    @property
+    def ai_unavailable_reason(self) -> str | None:
+        """Return a safe, credential-free status explanation when AI is unavailable."""
+        if not self.ai_enabled:
+            return "Platform AI is currently disabled by server configuration (AI_ENABLED=false)."
+        if not self.is_ai_provider_configured:
+            return "AI provider credentials are not configured on the server."
+        return None
 
 
 @lru_cache

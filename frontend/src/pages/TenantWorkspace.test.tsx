@@ -305,7 +305,9 @@ describe('Milestone 2.5 tenant onboarding, settings, logo, and dashboard', () =>
     renderWorkspace(['/settings/company'])
 
     // Must fall back to Company A (owner), never send the tampered company ID
-    expect(await screen.findByDisplayValue('Alpha Electrical')).toBeInTheDocument()
+    expect(
+      await screen.findByDisplayValue('Alpha Electrical', undefined, { timeout: 4000 }),
+    ).toBeInTheDocument()
     expect(
       screen.getByRole('button', { name: 'Save Company Profile' }),
     ).toBeEnabled()

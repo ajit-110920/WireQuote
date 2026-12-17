@@ -1,5 +1,6 @@
 """Server-side canonical serialization & HMAC-SHA256 attestation for quotation finalization."""
 
+from decimal import Decimal
 import hashlib
 import hmac
 import json
@@ -20,12 +21,23 @@ def canonical_json_sha256(value: Any) -> str:
 
 
 def validate_signing_secret(secret: str | None) -> str:
-    """Ensure a strong server-side signing secret is configured without leaking its value."""
+    """Ensure a strong server-side quotation signing secret is configured without leaking its value."""
     cleaned = (secret or "").strip()
     if len(cleaned) < 32:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Quotation document attestation signing key is not configured on the server.",
+        )
+    return cleaned
+
+
+def validate_ai_signing_secret(secret: str | None) -> str:
+    """Ensure a dedicated server-side AI usage signing secret is configured independently."""
+    cleaned = (secret or "").strip()
+    if len(cleaned) < 32:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Dedicated AI usage attestation signing key is not configured on the server.",
         )
     return cleaned
 
@@ -106,6 +118,85 @@ def build_finalization_canonical_message(
             str(docx_size_bytes),
             snapshot_digest.lower(),
             template_branding_digest.lower(),
+            str(expires_at_epoch),
+        ]
+    )
+
+
+def build_ai_usage_begin_canonical_message(
+    *,
+    key_id: str,
+    company_id: UUID,
+    user_id: UUID,
+    request_id: UUID,
+    operation_type: str,
+    provider: str,
+    model: str,
+    reserved_tokens: int,
+    lease_seconds: int,
+    expires_at_epoch: int,
+) -> str:
+    """Canonical signing payload authorizing one tenant-scoped AI usage & token reservation."""
+    return "\n".join(
+        [
+            "wirequote:ai-usage-begin:v2",
+            key_id.strip(),
+            str(company_id).lower(),
+            str(user_id).lower(),
+            str(request_id).lower(),
+            operation_type,
+            provider,
+            model,
+            str(reserved_tokens),
+            str(lease_seconds),
+            str(expires_at_epoch),
+        ]
+    )
+
+
+def build_ai_usage_complete_canonical_message(
+    *,
+    key_id: str,
+    company_id: UUID,
+    user_id: UUID,
+    request_id: UUID,
+    status_value: str,
+    provider: str,
+    model: str,
+    input_tokens: int | None,
+    output_tokens: int | None,
+    total_tokens: int | None,
+    estimated_cost_usd: Decimal | None,
+    attempt_count: int,
+    usage_is_partial: bool,
+    duration_ms: int | None,
+    error_category: str | None,
+    expires_at_epoch: int,
+) -> str:
+    """Canonical signing payload certifying settled tokens, attempts, partial flag, and outcome."""
+    cost_str = (
+        ""
+        if estimated_cost_usd is None
+        else f"{Decimal(estimated_cost_usd).quantize(Decimal('0.000001')):.6f}"
+    )
+    return "\n".join(
+        [
+            "wirequote:ai-usage-complete:v2",
+            key_id.strip(),
+            str(company_id).lower(),
+            str(user_id).lower(),
+            str(request_id).lower(),
+            status_value,
+            provider,
+            model,
+            "" if input_tokens is None else str(input_tokens),
+            "" if output_tokens is None else str(output_tokens),
+            "" if total_tokens is None else str(total_tokens),
+            cost_str,
+            str(attempt_count),
+            "true" if usage_is_partial else "false",
+            "" if duration_ms is None else str(duration_ms),
+            error_category or "",
             str(expires_at_epoch),
         ]
     )

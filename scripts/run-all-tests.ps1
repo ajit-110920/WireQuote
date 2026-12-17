@@ -113,60 +113,73 @@ $frontendDir = Join-Path $RepoRoot 'frontend'
 $cmdExe = $env:ComSpec
 
 if (-not $IncludeLiveE2E) {
-  Invoke-StageWithDeadline -Label '=== 1/5 Backend pytest ===' -WorkingDirectory $backendDir -FilePath $backendPython -ArgumentList @('-m', 'pytest', '-m', 'not live_supabase')
+  Invoke-StageWithDeadline -Label '=== 1/5 Backend pytest ===' -WorkingDirectory $backendDir -FilePath $backendPython -ArgumentList @('-m', 'pytest', '-m', 'not live_supabase and not live_ai')
   Invoke-StageWithDeadline -Label '=== 2/5 Frontend Lint (oxlint) ===' -WorkingDirectory $frontendDir -FilePath $cmdExe -ArgumentList @('/c', 'npm', 'run', 'lint')
   Invoke-StageWithDeadline -Label '=== 3/5 Frontend Unit/Integration Tests (Vitest) ===' -WorkingDirectory $frontendDir -FilePath $cmdExe -ArgumentList @('/c', 'npm', 'test')
   Invoke-StageWithDeadline -Label '=== 4/5 Frontend Production Build ===' -WorkingDirectory $frontendDir -FilePath $cmdExe -ArgumentList @('/c', 'npm', 'run', 'build')
   Invoke-StageWithDeadline -Label '=== 5/5 Playwright Chromium E2E Tests ===' -WorkingDirectory $frontendDir -FilePath $cmdExe -ArgumentList @('/c', 'npm', 'run', 'test:e2e:mocked')
 } else {
   $suiteDeadlineUtc = [DateTime]::UtcNow.AddSeconds(595)
-  Invoke-StageWithDeadline -Label '=== 1/6 Backend pytest (offline) ===' -WorkingDirectory $backendDir -FilePath $backendPython -ArgumentList @('-m', 'pytest', '-m', 'not live_supabase')
+  Invoke-StageWithDeadline -Label '=== 1/6 Backend pytest (offline) ===' -WorkingDirectory $backendDir -FilePath $backendPython -ArgumentList @('-m', 'pytest', '-m', 'not live_supabase and not live_ai')
   Invoke-StageWithDeadline -Label '=== 2/6 Frontend Lint (oxlint) ===' -WorkingDirectory $frontendDir -FilePath $cmdExe -ArgumentList @('/c', 'npm', 'run', 'lint')
   Invoke-StageWithDeadline -Label '=== 3/6 Frontend Unit/Integration Tests (Vitest) ===' -WorkingDirectory $frontendDir -FilePath $cmdExe -ArgumentList @('/c', 'npm', 'test')
   Invoke-StageWithDeadline -Label '=== 4/6 Frontend Production Build ===' -WorkingDirectory $frontendDir -FilePath $cmdExe -ArgumentList @('/c', 'npm', 'run', 'build')
 
   Write-Host ''
-  Write-Host '=== 5/6 Parallel: Backend Live pytest + Playwright Mocked Chromium ==='
+  Write-Host '=== 5/6 Parallel: Backend Live pytest + AI Live pytest + Playwright Mocked Chromium ==='
   $pyOut = [System.IO.Path]::GetTempFileName()
   $pyErr = [System.IO.Path]::GetTempFileName()
+  $pyAiOut = [System.IO.Path]::GetTempFileName()
+  $pyAiErr = [System.IO.Path]::GetTempFileName()
   $pwOut = [System.IO.Path]::GetTempFileName()
   $pwErr = [System.IO.Path]::GetTempFileName()
   $pyProc = $null
+  $pyAiProc = $null
   $pwProc = $null
   try {
-    $pyProc = Start-Process -FilePath $backendPython -ArgumentList @('-m', 'pytest', '-m', 'live_supabase') -WorkingDirectory $backendDir -NoNewWindow -PassThru -RedirectStandardOutput $pyOut -RedirectStandardError $pyErr
-    $pwProc = Start-Process -FilePath $cmdExe -ArgumentList @('/c', 'npx', 'playwright', 'test', '--project=chromium-mocked') -WorkingDirectory $frontendDir -NoNewWindow -PassThru -RedirectStandardOutput $pwOut -RedirectStandardError $pwErr
+    $pyProc = Start-Process -FilePath $backendPython -ArgumentList @('-m', 'pytest', '-m', '"live_supabase and not live_ai"', '-k', '"not test_ai_live"') -WorkingDirectory $backendDir -NoNewWindow -PassThru -RedirectStandardOutput $pyOut -RedirectStandardError $pyErr
+    $pyAiProc = Start-Process -FilePath $backendPython -ArgumentList @('-m', 'pytest', 'tests/test_ai_live.py') -WorkingDirectory $backendDir -NoNewWindow -PassThru -RedirectStandardOutput $pyAiOut -RedirectStandardError $pyAiErr
+    $pwProc = Start-Process -FilePath $cmdExe -ArgumentList @('/c', 'npx', 'playwright', 'test', '--project=chromium-mocked', '--workers=1') -WorkingDirectory $frontendDir -NoNewWindow -PassThru -RedirectStandardOutput $pwOut -RedirectStandardError $pwErr
     $null = $pyProc.Handle
+    $null = $pyAiProc.Handle
     $null = $pwProc.Handle
 
-    while ((-not $pyProc.HasExited) -or (-not $pwProc.HasExited)) {
+    while ((-not $pyProc.HasExited) -or (-not $pyAiProc.HasExited) -or (-not $pwProc.HasExited)) {
       if ([DateTime]::UtcNow -ge $suiteDeadlineUtc) {
         Write-Warning 'Parallel live-pytest / mocked-Playwright stage exceeded overall 600s deadline. Terminating child process trees...'
         throw 'Parallel stage exceeded overall 600s deadline.'
       }
       Start-Sleep -Milliseconds 500
       $pyProc.Refresh()
+      $pyAiProc.Refresh()
       $pwProc.Refresh()
     }
 
     $pyProc.WaitForExit()
+    $pyAiProc.WaitForExit()
     $pwProc.WaitForExit()
 
     Write-Host '--- [5a] Backend Live pytest output ---'
     if (Test-Path $pyOut) { Get-Content -Path $pyOut }
     if ((Test-Path $pyErr) -and ((Get-Item $pyErr).Length -gt 0)) { Get-Content -Path $pyErr }
-    Write-Host '--- [5b] Playwright Mocked Chromium output ---'
+    Write-Host '--- [5b] Backend AI Live pytest output ---'
+    if (Test-Path $pyAiOut) { Get-Content -Path $pyAiOut }
+    if ((Test-Path $pyAiErr) -and ((Get-Item $pyAiErr).Length -gt 0)) { Get-Content -Path $pyAiErr }
+    Write-Host '--- [5c] Playwright Mocked Chromium output ---'
     if (Test-Path $pwOut) { Get-Content -Path $pwOut }
     if ((Test-Path $pwErr) -and ((Get-Item $pwErr).Length -gt 0)) { Get-Content -Path $pwErr }
 
     if ($pyProc.ExitCode -ne 0) {
       throw "Backend live pytest failed with exit code $($pyProc.ExitCode)."
     }
+    if ($pyAiProc.ExitCode -ne 0) {
+      throw "Backend AI live pytest failed with exit code $($pyAiProc.ExitCode)."
+    }
     if ($pwProc.ExitCode -ne 0) {
       throw "Playwright mocked E2E failed with exit code $($pwProc.ExitCode)."
     }
   } finally {
-    foreach ($p in @($pyProc, $pwProc)) {
+    foreach ($p in @($pyProc, $pyAiProc, $pwProc)) {
       if ($null -ne $p) {
         try {
           $p.Refresh()
@@ -178,7 +191,7 @@ if (-not $IncludeLiveE2E) {
         }
       }
     }
-    foreach ($f in @($pyOut, $pyErr, $pwOut, $pwErr)) {
+    foreach ($f in @($pyOut, $pyErr, $pyAiOut, $pyAiErr, $pwOut, $pwErr)) {
       if (Test-Path $f) { Remove-Item -Path $f -Force -ErrorAction SilentlyContinue }
     }
   }

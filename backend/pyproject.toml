@@ -4,4 +4,5 @@ pythonpath = ["."]
 addopts = "-v"
 markers = [
     "live_supabase: real integration tests against the configured Supabase project",
+    "live_ai: explicit opt-in smoke tests calling an external AI provider",
 ]

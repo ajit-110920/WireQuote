@@ -554,3 +554,55 @@
    - DOCX visual layout verification relies on automated OOXML XML structural inspection (`zipfile` + `lxml.etree` + `python-docx`); desktop Microsoft Word COM automation remains intentionally excluded.
    - Finalization records quotation status (`sent`) inside WireQuote with audit event `delivery_mode: "status_recorded_only"`; external email/WhatsApp sending is deferred beyond Phase 3.
    - All Phase 3 milestones (**3.1–3.6**) and migrations (**0001–0014**) are complete and live-verified. Stopping cleanly before **Phase 4 (AI-Assisted Quotation Extraction & Generation)** pending user approval.
+
+---
+
+## Phase 4: AI-Assisted Quotation Infrastructure & Workflows
+
+### Milestone 4.1: AI Infrastructure (Completed — Live Verified)
+
+**Status:** Completed (Migration `0015` Applied & Verified in Supabase; Live Gemini & Full Regression Suites Passed)
+**Date:** 2026-12-17
+
+#### Completed Tasks
+
+1. **AI Provider Abstraction, Configuration & Structured Outputs**
+   - Added validated server-only AI settings in `backend/app/core/config.py` (`AI_ENABLED`, `AI_PROVIDER`, `GEMINI_API_KEY`, `AI_GENERATION_MODEL`, `AI_EMBEDDING_MODEL`, `AI_REQUEST_TIMEOUT_SECONDS`, `AI_TOTAL_TIMEOUT_SECONDS`, `AI_MAX_RETRIES`, `AI_MAX_OUTPUT_TOKENS`, `AI_MAX_INPUT_TOKENS`, `AI_MAX_RESPONSE_BYTES`, and isolated `AI_USAGE_ATTESTATION_*`) rejecting deprecated models and invalid deadline bounds (`AI_TOTAL_TIMEOUT_SECONDS >= AI_REQUEST_TIMEOUT_SECONDS`) while allowing non-AI features to operate normally when disabled or unconfigured. Updated `.env.example` and `backend/.env.example` safely without secrets.
+   - Installed and pinned `google-genai==3.11.1` in `backend/requirements.txt` and `backend/requirements.lock`, plus `pglast==8.9` in `backend/requirements-dev.txt`.
+   - Implemented `backend/app/services/ai/` (`models.py`, `base.py`, `pricing.py`, `gemini_provider.py`, `executor.py`, `__init__.py`) supporting async text generation, Pydantic structured JSON schema generation/validation, embeddings, optional `thinking_level` configuration (`thinking_level="low"` on smoke checks to avoid Gemini 4 thinking-budget exhaustion), zero-generation-cost `verify_models` metadata inspection, cross-attempt token accumulation with `usage_is_partial` reporting, bounded overall execution deadlines, bounded exponential backoff with jitter + `Retry-After` on transient errors, safe cancellation, per-loop `client.aio` reuse with shutdown `aclose_all()`, and secret redaction.
+
+2. **Database Schema & Isolated HMAC-Attested Usage / Token Reservation (`0015_ai_infrastructure.sql`)**
+   - Applied additive migration `supabase/migrations/0015_ai_infrastructure.sql` (including fixed `pg_catalog.strpos(..., E'\n') > 0`) adding `private.ai_usage_signing_secrets` (with RLS enabled), `private._verify_ai_usage_attestation_hmac(...)` (strictly isolated from quotation signing keys in `private.document_signing_secrets`), `public.company_ai_settings`, `public.ai_usage_logs` (`reserved_tokens`, `attempt_count`, `usage_is_partial`, zero raw prompt/response columns), `guard_ai_usage_log_mutations()`, `upsert_company_ai_settings`, `get_company_ai_usage_summary`, `record_ai_usage_begin` (atomic `FOR UPDATE` concurrency & `committed + reserved <= monthly_token_limit` reservation with `lease_seconds >= AI_TOTAL_TIMEOUT_SECONDS + 30`), and `record_ai_usage_complete` (`40001` duplicate rejection).
+   - Configured the isolated AI signing key in `private.ai_usage_signing_secrets` + `backend/.env` and executed `supabase/verification/verify_milestone_4_1.sql` (Parts A & B) cleanly in Supabase SQL Editor.
+
+3. **Backend API, Frontend Controls & Documentation**
+   - Added `backend/app/schemas/ai.py`, `backend/app/api/routes/ai.py` (`GET /api/v1/ai/status`, `GET /api/v1/ai/usage`, `PATCH /api/v1/ai/settings`, `GET /api/v1/ai/models/verify`, `POST /api/v1/ai/smoke-test`), `SupabaseRestClient` AI RPC wrappers (filtering `upsert_company_ai_settings` output cleanly to the 6 `CompanyAISettingsResponse` fields), and `main.py` router/shutdown lifecycle integration.
+   - Added `frontend/src/types/ai.ts`, `frontend/src/lib/api.ts` AI API helpers, `frontend/src/components/settings/AISettingsSection.tsx` wired into `CompanySettingsPage.tsx` (status badge, usage & reserved-token counters, limits configuration for owners/admins, read-only visibility for estimators/viewers), stateful `mock-backend.ts` `/api/v1/ai/*` handlers, and Playwright specs (`milestone-4-1-ai.mocked.spec.ts` and `milestone-4-1-ai.live.spec.ts`).
+   - Updated `scripts/run-all-tests.ps1` to exclude opt-in `@pytest.mark.live_ai` paid calls and run `test_ai_live.py` (isolated on `WireQuote E2E M41 AI Isolation`) alongside the existing live backend and mocked Playwright stages within the `600s` overall deadline.
+   - Documented architecture, key isolation, retry accounting, lease math, quota vs. provider billing variance, and live verification findings in `docs/AI_INFRASTRUCTURE.md` and `ARCHITECTURE.md`.
+
+4. **Opt-In Live Gemini API Verification (`RUN_LIVE_AI_SMOKE=true` — Executed Separately)**
+   - **Model Metadata Check (`models.get`, zero generation cost):** `gemini-4-hydrogen` (`generateContent`, `1,048,576` input / `65,536` output) and `gemini-embedding-001` (`embedContent`, `2,048` input) both verified accessible (`3.40s`).
+   - **Live Provider Smoke Test (`2 passed in 73.31s`, including transient upstream `503` recovery):**
+     - Text generation (`thinking_level="low"`): `2117 ms`, `47` input / `6` output / `53` total tokens.
+     - Structured JSON + Pydantic validation (`thinking_level="low"`): `1900 ms`, `332` input / `46` output / `441` total tokens.
+     - Embeddings (`gemini-embedding-001`): `480 ms`, `3072` dimensions, unavailable token usage (`None`) preserved cleanly without fabrication.
+     - Error handling: invalid model ID rejected with redacted `AIError(category="invalid_model", http_status=502, retryable=False)`.
+
+5. **Final Complete Live Regression & Security Verification (`.\scripts\run-all-tests.ps1 -IncludeLiveE2E`)**
+   - **Total Run Duration:** `568.6s` (`9m 28.6s`, exit code `0`, within `600s` overall deadline; paid `live_ai` calls deselected)
+   - **Backend `pytest` (offline `-m "not live_supabase and not live_ai"`):** **106 passed, 11 deselected, 0 failed, 0 skipped** (`21.26s` — includes `pglast` SQL/PL/pgSQL parser check across all migrations `0001`–`0015`)
+   - **Backend `pytest` (live Supabase Phase 1–3 suites):** **8 passed, 109 deselected, 0 failed, 0 skipped** (`270.74s`)
+   - **Backend `pytest` (live Supabase AI suite `tests/test_ai_live.py`, mocked provider responses):** **1 passed, 0 failed, 0 skipped** (`64.15s` — live `upsert_company_ai_settings`, full HMAC `begin -> complete` workflow, `attempt_count=2` retry accounting, `usage_is_partial=true` with unavailable metadata, atomic token reservation + concurrent overshoot `429` + slot release, `max_concurrent_requests=1` limit, monthly request quota, direct PostgREST write rejection, forged/expired HMAC & `lease < 60s` rejection, `QUOTATION_ATTESTATION_SECRET` key-isolation rejection, duplicate `40001` settlement rejection, company/server disabled AI preserving `/health` & `/quotations`, cross-tenant/anon/User-C isolation, and `admin`/`estimator`/`viewer` RBAC)
+   - **Frontend Lint (`oxlint`):** **0 warnings, 0 errors** (`423ms`, 100 files, 116 rules)
+   - **Frontend Unit/Integration (`vitest run`):** **15 files passed, 54 tests passed, 0 failed, 0 skipped** (`16.87s`)
+   - **Frontend Production Build (`tsc -b && vite build`):** **Succeeded** (`3.25s`, 115 modules transformed, largest chunk `vendor-react` `257.67 kB`, entry `index` `49.43 kB`, `0` warnings)
+   - **Playwright Chromium Mocked E2E (`chromium-mocked`):** **15 passed, 0 failed, 0 skipped** (`4.1m`)
+   - **Playwright Chromium Live E2E (`chromium-live`):** **10 passed, 0 failed, 0 skipped** (`3.7m`)
+   - **Total Automated Regression Tests Passed:** **194 passed (`115` backend `pytest` + `54` Vitest + `25` Playwright Chromium), 0 failed, 0 skipped** (plus **2** separately executed opt-in `@pytest.mark.live_ai` Gemini checks).
+   - **Git Exclusion & Credential Safety:** Verified `.env`, `backend/.env`, `frontend/.env`, and `frontend/.env.e2e` remain excluded by `.gitignore` and absent from `git ls-files`; zero API keys or signing secrets exposed in browser payloads, DOM, logs, or version control.
+
+6. **Remaining Limitations**
+   - Application-level atomic token reservations rely on conservative `~3 chars/token` input estimates plus `max_output_tokens`, so quota accounting cannot guarantee exact 1:1 parity with Google Gemini billing when dynamic thinking tokens (`thoughts_token_count`) or client timeouts occur.
+   - Live `61s+` wall-clock expired lease reaping is validated via `verify_milestone_4_1.sql` Part B (`ROLLBACK`) and offline unit tests (`test_ai_infrastructure.py`) rather than an inline 61-second sleep during `run-all-tests.ps1 -IncludeLiveE2E`.
+   - Stopping here before **Milestone 4.2** pending user approval.

@@ -272,6 +272,36 @@ export interface MockBackendState {
   lastCompanyHeaders: string[]
   failNextCompanyPatch: boolean
   forceExpiredSession: boolean
+  aiPlatformEnabled: boolean
+  failNextAiPatch: boolean
+  failNextAiSmokeTest: boolean
+  aiSettingsByCompany: Map<
+    string,
+    {
+      company_id: string
+      is_ai_enabled: boolean
+      monthly_request_limit: number
+      monthly_token_limit: number | null
+      max_concurrent_requests: number
+      updated_at: string
+    }
+  >
+  aiUsageByCompany: Map<
+    string,
+    {
+      billing_period_start: string
+      requests_used: number
+      succeeded_count: number
+      failed_count: number
+      active_concurrent_requests: number
+      reserved_tokens: number
+      input_tokens: number
+      output_tokens: number
+      total_tokens: number
+      partial_usage_count: number
+      estimated_cost_usd: string | null
+    }
+  >
 }
 
 function createUnsignedTestJwt(userId: string, email: string): string {
@@ -345,6 +375,11 @@ export async function installMockBackend(
     lastCompanyHeaders: [],
     failNextCompanyPatch: false,
     forceExpiredSession: false,
+    aiPlatformEnabled: true,
+    failNextAiPatch: false,
+    failNextAiSmokeTest: false,
+    aiSettingsByCompany: new Map(),
+    aiUsageByCompany: new Map(),
   }
 
   const fulfillJson = async (route: Route, status: number, body: unknown) => {
@@ -629,6 +664,155 @@ export async function installMockBackend(
         await fulfillJson(route, 200, {
           ...updated,
           current_role: membership.role,
+        })
+        return
+      }
+    }
+
+    if (pathname.startsWith('/api/v1/ai/')) {
+      const companyId = request.headers()['x-company-id']
+      if (!companyId) {
+        await fulfillJson(route, 400, { detail: 'X-Company-ID required' })
+        return
+      }
+      const membership = state.memberships.find(
+        (m) => m.company_id === companyId && m.is_active,
+      )
+      if (!membership) {
+        await fulfillJson(route, 403, {
+          detail: 'You do not have access to the requested company.',
+        })
+        return
+      }
+      let aiSettings = state.aiSettingsByCompany.get(companyId)
+      if (!aiSettings) {
+        aiSettings = {
+          company_id: companyId,
+          is_ai_enabled: true,
+          monthly_request_limit: 500,
+          monthly_token_limit: 2000000,
+          max_concurrent_requests: 5,
+          updated_at: '2026-12-17T00:00:00Z',
+        }
+        state.aiSettingsByCompany.set(companyId, aiSettings)
+      }
+      let aiSummary = state.aiUsageByCompany.get(companyId)
+      if (!aiSummary) {
+        aiSummary = {
+          billing_period_start: '2026-12-01',
+          requests_used: 0,
+          succeeded_count: 0,
+          failed_count: 0,
+          active_concurrent_requests: 0,
+          reserved_tokens: 0,
+          input_tokens: 0,
+          output_tokens: 0,
+          total_tokens: 0,
+          partial_usage_count: 0,
+          estimated_cost_usd: null,
+        }
+        state.aiUsageByCompany.set(companyId, aiSummary)
+      }
+
+      if (pathname === '/api/v1/ai/status' && request.method() === 'GET') {
+        const companyAvailable = state.aiPlatformEnabled && aiSettings.is_ai_enabled
+        await fulfillJson(route, 200, {
+          ai_enabled: state.aiPlatformEnabled,
+          provider_configured: state.aiPlatformEnabled,
+          available: state.aiPlatformEnabled,
+          company_available: companyAvailable,
+          unavailable_reason: !state.aiPlatformEnabled
+            ? 'Platform AI is currently disabled by server configuration (AI_ENABLED=false).'
+            : !aiSettings.is_ai_enabled
+              ? 'AI features are currently paused for this company.'
+              : null,
+          provider: 'gemini',
+          generation_model: 'gemini-4-hydrogen',
+          embedding_model: 'gemini-embedding-001',
+          request_timeout_seconds: 30,
+          total_timeout_seconds: 90,
+          max_retries: 3,
+          max_input_tokens: 16384,
+          max_output_tokens: 2048,
+          max_response_bytes: 65536,
+          settings: aiSettings,
+        })
+        return
+      }
+      if (pathname === '/api/v1/ai/usage' && request.method() === 'GET') {
+        await fulfillJson(route, 200, {
+          settings: aiSettings,
+          summary: aiSummary,
+          recent_logs: [],
+        })
+        return
+      }
+      if (pathname === '/api/v1/ai/settings' && request.method() === 'PATCH') {
+        if (!['owner', 'admin'].includes(membership.role)) {
+          await fulfillJson(route, 403, { detail: 'Insufficient company permissions.' })
+          return
+        }
+        if (state.failNextAiPatch) {
+          state.failNextAiPatch = false
+          await fulfillJson(route, 503, { detail: 'Simulated AI settings persistence failure.' })
+          return
+        }
+        const patch = request.postDataJSON() as Record<string, unknown>
+        const updated = {
+          ...aiSettings,
+          is_ai_enabled:
+            typeof patch.is_ai_enabled === 'boolean' ? patch.is_ai_enabled : aiSettings.is_ai_enabled,
+          monthly_request_limit:
+            typeof patch.monthly_request_limit === 'number'
+              ? patch.monthly_request_limit
+              : aiSettings.monthly_request_limit,
+          monthly_token_limit: patch.clear_monthly_token_limit
+            ? null
+            : typeof patch.monthly_token_limit === 'number'
+              ? patch.monthly_token_limit
+              : aiSettings.monthly_token_limit,
+          max_concurrent_requests:
+            typeof patch.max_concurrent_requests === 'number'
+              ? patch.max_concurrent_requests
+              : aiSettings.max_concurrent_requests,
+          updated_at: new Date().toISOString(),
+        }
+        state.aiSettingsByCompany.set(companyId, updated)
+        await fulfillJson(route, 200, updated)
+        return
+      }
+      if (pathname === '/api/v1/ai/smoke-test' && request.method() === 'POST') {
+        if (!['owner', 'admin'].includes(membership.role)) {
+          await fulfillJson(route, 403, { detail: 'Insufficient company permissions.' })
+          return
+        }
+        if (state.failNextAiSmokeTest) {
+          state.failNextAiSmokeTest = false
+          await fulfillJson(route, 503, {
+            detail: 'AI provider is temporarily unavailable. Please retry shortly.',
+          })
+          return
+        }
+        aiSummary.requests_used += 1
+        aiSummary.succeeded_count += 1
+        aiSummary.input_tokens += 45
+        aiSummary.output_tokens += 20
+        aiSummary.total_tokens += 65
+        await fulfillJson(route, 200, {
+          status: 'ok',
+          provider: 'gemini',
+          model: 'gemini-4-hydrogen',
+          duration_ms: 420,
+          input_tokens: 45,
+          output_tokens: 20,
+          total_tokens: 65,
+          estimated_cost_usd: null,
+          parsed: {
+            status: 'ok',
+            domain: 'electrical_contracting',
+            echo_code: 'WQ-PING',
+            schema_version: 1,
+          },
         })
         return
       }

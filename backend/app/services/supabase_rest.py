@@ -2166,6 +2166,172 @@ class SupabaseRestClient:
             return rows[0]
         return None
 
+    async def get_company_ai_usage_summary(
+        self,
+        *,
+        company_id: UUID,
+        access_token: str,
+    ) -> dict[str, Any]:
+        result = await self._request(
+            "POST",
+            "/rpc/get_company_ai_usage_summary",
+            access_token,
+            json_body={"p_company_id": str(company_id)},
+        )
+        if isinstance(result, dict):
+            return result
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Unexpected response while loading AI usage summary.",
+        )
+
+    async def upsert_company_ai_settings_rpc(
+        self,
+        *,
+        company_id: UUID,
+        is_ai_enabled: bool,
+        monthly_request_limit: int,
+        monthly_token_limit: int | None,
+        max_concurrent_requests: int,
+        access_token: str,
+    ) -> dict[str, Any]:
+        result = await self._request(
+            "POST",
+            "/rpc/upsert_company_ai_settings",
+            access_token,
+            json_body={
+                "p_company_id": str(company_id),
+                "p_is_ai_enabled": is_ai_enabled,
+                "p_monthly_request_limit": monthly_request_limit,
+                "p_monthly_token_limit": monthly_token_limit,
+                "p_max_concurrent_requests": max_concurrent_requests,
+            },
+        )
+        if isinstance(result, dict) and result.get("company_id"):
+            return {
+                "company_id": result["company_id"],
+                "is_ai_enabled": result["is_ai_enabled"],
+                "monthly_request_limit": result["monthly_request_limit"],
+                "monthly_token_limit": result.get("monthly_token_limit"),
+                "max_concurrent_requests": result["max_concurrent_requests"],
+                "updated_at": result.get("updated_at"),
+            }
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Unexpected response while updating company AI settings.",
+        )
+
+    async def list_ai_usage_logs(
+        self,
+        *,
+        company_id: UUID,
+        access_token: str,
+        limit: int = 25,
+    ) -> list[dict[str, Any]]:
+        rows = await self._request(
+            "GET",
+            "/ai_usage_logs",
+            access_token,
+            params={
+                "company_id": f"eq.{company_id}",
+                "select": (
+                    "id,company_id,user_id,request_id,operation_type,provider,model,"
+                    "reserved_tokens,input_tokens,output_tokens,total_tokens,estimated_cost_usd,"
+                    "attempt_count,usage_is_partial,status,duration_ms,error_category,created_at,completed_at"
+                ),
+                "order": "created_at.desc",
+                "limit": str(max(1, min(limit, 100))),
+            },
+        )
+        return rows if isinstance(rows, list) else []
+
+    async def record_ai_usage_begin(
+        self,
+        *,
+        company_id: UUID,
+        request_id: UUID,
+        operation_type: str,
+        provider: str,
+        model: str,
+        reserved_tokens: int,
+        lease_seconds: int,
+        expires_at_epoch: int,
+        key_id: str,
+        attestation_hmac: str,
+        access_token: str,
+    ) -> dict[str, Any]:
+        result = await self._request(
+            "POST",
+            "/rpc/record_ai_usage_begin",
+            access_token,
+            json_body={
+                "p_company_id": str(company_id),
+                "p_request_id": str(request_id),
+                "p_operation_type": operation_type,
+                "p_provider": provider,
+                "p_model": model,
+                "p_reserved_tokens": reserved_tokens,
+                "p_lease_seconds": lease_seconds,
+                "p_expires_at_epoch": expires_at_epoch,
+                "p_key_id": key_id,
+                "p_attestation_hmac": attestation_hmac,
+            },
+        )
+        if isinstance(result, dict) and result.get("id"):
+            return result
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Unexpected response while reserving AI usage slot.",
+        )
+
+    async def record_ai_usage_complete(
+        self,
+        *,
+        company_id: UUID,
+        request_id: UUID,
+        status_value: str,
+        provider: str,
+        model: str,
+        input_tokens: int | None,
+        output_tokens: int | None,
+        total_tokens: int | None,
+        estimated_cost_usd: Any,
+        attempt_count: int,
+        usage_is_partial: bool,
+        duration_ms: int | None,
+        error_category: str | None,
+        expires_at_epoch: int,
+        key_id: str,
+        attestation_hmac: str,
+        access_token: str,
+    ) -> dict[str, Any]:
+        result = await self._request(
+            "POST",
+            "/rpc/record_ai_usage_complete",
+            access_token,
+            json_body={
+                "p_company_id": str(company_id),
+                "p_request_id": str(request_id),
+                "p_status": status_value,
+                "p_provider": provider,
+                "p_model": model,
+                "p_input_tokens": input_tokens,
+                "p_output_tokens": output_tokens,
+                "p_total_tokens": total_tokens,
+                "p_estimated_cost_usd": (
+                    f"{estimated_cost_usd:.6f}" if estimated_cost_usd is not None else None
+                ),
+                "p_attempt_count": attempt_count,
+                "p_usage_is_partial": usage_is_partial,
+                "p_duration_ms": duration_ms,
+                "p_error_category": error_category,
+                "p_expires_at_epoch": expires_at_epoch,
+                "p_key_id": key_id,
+                "p_attestation_hmac": attestation_hmac,
+            },
+        )
+        return result if isinstance(result, dict) else {}
+
 
 def get_supabase_rest_client(
     settings: Settings = Depends(get_settings),

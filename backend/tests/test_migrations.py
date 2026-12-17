@@ -20,6 +20,7 @@ AUDIT_0012_FILE = REPO_ROOT / "supabase" / "verification" / "audit_quotations_pr
 VERIFICATION_3_6_FILE = REPO_ROOT / "supabase" / "verification" / "verify_milestone_3_6.sql"
 AUDIT_0014_FILE = REPO_ROOT / "supabase" / "verification" / "audit_quotations_constraints_pre_0014.sql"
 VERIFICATION_0014_FILE = REPO_ROOT / "supabase" / "verification" / "verify_0014_quotation_lifecycle_constraint_fix.sql"
+VERIFICATION_4_1_FILE = REPO_ROOT / "supabase" / "verification" / "verify_milestone_4_1.sql"
 
 
 def test_migration_files_exist_in_order() -> None:
@@ -38,6 +39,7 @@ def test_migration_files_exist_in_order() -> None:
         "0012_quotation_lifecycle_advance_payments.sql",
         "0013_quotation_immutable_snapshots.sql",
         "0014_quotation_lifecycle_constraint_fix.sql",
+        "0015_ai_infrastructure.sql",
     ]
     for filename in expected:
         assert (MIGRATIONS_DIR / filename).is_file(), f"Missing {filename}"
@@ -56,6 +58,7 @@ def test_migration_files_exist_in_order() -> None:
     assert VERIFICATION_3_6_FILE.is_file()
     assert AUDIT_0014_FILE.is_file()
     assert VERIFICATION_0014_FILE.is_file()
+    assert VERIFICATION_4_1_FILE.is_file()
 
 
 def test_all_public_tables_have_rls_enabled_and_explicit_grants() -> None:
@@ -352,3 +355,63 @@ def test_0014_quotation_lifecycle_constraint_fix_compatibility_and_verification(
     assert "DELETE FROM storage.objects" not in verify_0014_sql
     for expected_status in ("accepted", "rejected", "superseded", "expired"):
         assert expected_status in verify_0014_sql
+
+
+def test_0015_ai_infrastructure_rls_attestation_and_verification() -> None:
+    m0015_sql = (MIGRATIONS_DIR / "0015_ai_infrastructure.sql").read_text(encoding="utf-8")
+    verify_4_1_sql = VERIFICATION_4_1_FILE.read_text(encoding="utf-8")
+
+    for table in ("company_ai_settings", "ai_usage_logs"):
+        assert f"ALTER TABLE public.{table} ENABLE ROW LEVEL SECURITY;" in m0015_sql
+        assert f"REVOKE ALL ON TABLE public.{table} FROM PUBLIC, anon, authenticated;" in m0015_sql
+        assert f"GRANT SELECT ON TABLE public.{table} TO authenticated;" in m0015_sql
+
+    # Never store raw prompts or responses in usage logs
+    lowered = m0015_sql.lower()
+    assert "raw_prompt" not in lowered
+    assert "raw_response" not in lowered
+    assert "private.ai_usage_signing_secrets" in m0015_sql
+    assert "ALTER TABLE private.ai_usage_signing_secrets ENABLE ROW LEVEL SECURITY;" in m0015_sql
+    assert "private._verify_ai_usage_attestation_hmac" in m0015_sql
+    assert "reserved_tokens" in m0015_sql
+    assert "attempt_count" in m0015_sql
+    assert "usage_is_partial" in m0015_sql
+    assert "uq_ai_usage_logs_company_request UNIQUE (company_id, request_id)" in m0015_sql
+    assert "SET search_path = ''" in m0015_sql
+    assert "42901" in m0015_sql
+    assert "40001" in m0015_sql
+
+    assert "ROLLBACK;" in verify_4_1_sql
+    assert "private.ai_usage_signing_secrets" in verify_4_1_sql
+    assert "record_ai_usage_begin" in verify_4_1_sql
+    assert "record_ai_usage_complete" in verify_4_1_sql
+    assert "Verify 4.1 Tenant A" in verify_4_1_sql
+    assert "pg_catalog.strpos(" in m0015_sql
+    assert "pg_catalog.position" not in m0015_sql
+
+
+def test_sql_migrations_and_verification_parse_with_libpg_query() -> None:
+    """Validate SQL and PL/pgSQL syntax across all scripts using PostgreSQL's libpg_query parser."""
+    import pglast
+
+    forbidden_qualified = (
+        "pg_catalog.position",
+        "pg_catalog.extract",
+        "pg_catalog.coalesce",
+        "pg_catalog.greatest",
+        "pg_catalog.least",
+        "pg_catalog.nullif",
+    )
+
+    for sql_file in sorted(
+        list(MIGRATIONS_DIR.glob("*.sql"))
+        + list((REPO_ROOT / "supabase" / "verification").glob("*.sql"))
+    ):
+        sql = sql_file.read_text(encoding="utf-8")
+        lower_sql = sql.lower()
+        for bad_ident in forbidden_qualified:
+            assert bad_ident not in lower_sql, (
+                f"Invalid schema-qualified SQL special syntax '{bad_ident}' in {sql_file.name}"
+            )
+        pglast.parse_sql(sql)
+        pglast.parse_plpgsql(sql)

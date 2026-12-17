@@ -1,3 +1,4 @@
 # Development and automated visual/PDF verification tools (not required at runtime)
 -r requirements.txt
 pymupdf==2.2
+pglast==8.9

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { DashboardLayout } from '@/components/layout/DashboardLayout'
+import { AISettingsSection } from '@/components/settings/AISettingsSection'
 import { Alert } from '@/components/ui/Alert'
 import { Button } from '@/components/ui/Button'
 import { Card } from '@/components/ui/Card'
@@ -573,6 +574,15 @@ export function CompanySettingsPage() {
             Manage Document Templates
           </Link>
         </Card>
+
+        {activeCompany && (
+          <AISettingsSection
+            key={`ai-${activeCompany.id}`}
+            companyId={activeCompany.id}
+            canManageCompany={canManageCompany}
+            activeRole={activeRole}
+          />
+        )}
       </div>
     </DashboardLayout>
   )
