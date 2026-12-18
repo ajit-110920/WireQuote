@@ -819,6 +819,300 @@ export async function installMockBackend(
     }
 
     if (
+      pathname === '/api/v1/historical-documents' ||
+      pathname.startsWith('/api/v1/historical-documents/')
+    ) {
+      const companyId = request.headers()['x-company-id']
+      if (!companyId) {
+        await fulfillJson(route, 400, { detail: 'X-Company-ID required' })
+        return
+      }
+      state.lastCompanyHeaders.push(companyId)
+      const membership = state.memberships.find(
+        (m) => m.company_id === companyId && m.user_id === state.userId && m.is_active,
+      )
+      if (!membership) {
+        await fulfillJson(route, 403, { detail: 'Forbidden' })
+        return
+      }
+      const key = `__hist_${companyId}`
+      const storeMap = (state.aiUsageByCompany as unknown as Map<string, unknown>)
+      let histDocs = storeMap.get(key) as Array<Record<string, unknown>> | undefined
+      if (!histDocs) {
+        histDocs = [
+          {
+            id: 'hdoc-1',
+            company_id: companyId,
+            title: 'Metro Substation 4C 16sqmm Estimate',
+            original_filename: 'metro-substation.pdf',
+            safe_filename: 'metro-substation.pdf',
+            file_extension: 'pdf',
+            mime_type: 'application/pdf',
+            file_size_bytes: 18400,
+            sha256_hash: 'a'.repeat(64),
+            document_date: '2026-06-15',
+            source_reference: 'ME-2026-14',
+            external_ai_authorized: true,
+            processing_status: 'completed',
+            extraction_status: 'completed',
+            review_status: 'unreviewed',
+            indexing_status: 'completed',
+            page_count: 2,
+            ocr_used: false,
+            ocr_status: 'not_needed',
+            extraction_confidence: '0.910',
+            attempt_count: 1,
+            last_error_code: null,
+            last_error_message: null,
+            reviewed_by: null,
+            reviewed_at: null,
+            review_notes: null,
+            is_active: true,
+            version: 1,
+            created_at: '2026-12-17T00:00:00Z',
+            updated_at: '2026-12-17T00:00:00Z',
+            _items: [
+              {
+                id: 'hitem-1',
+                company_id: companyId,
+                document_id: 'hdoc-1',
+                line_index: 0,
+                item_category: 'material',
+                description: '4 Core 16 sq mm Armoured XLPE Cable',
+                brand: 'Polycab',
+                model_number: 'XLPE-4C16',
+                technical_specs: '1100V copper armoured',
+                normalized_spec_tokens: ['4c', '16sqmm', '4c_16sqmm'],
+                quantity_normalized: '100.0000',
+                unit_normalized: 'Mtr',
+                unit_rate_normalized: '450.00',
+                line_amount_normalized: '45000.00',
+                currency_code: 'INR',
+                source_locator: 'Page 1, Table 1, Row 1',
+                provenance: 'deterministic',
+                needs_review: false,
+                missing_value_flags: [],
+                is_edited: false,
+              },
+            ],
+          },
+        ]
+        storeMap.set(key, histDocs)
+      }
+
+      const isAdmin = ['owner', 'admin'].includes(membership.role)
+      const isReviewer = ['owner', 'admin', 'estimator'].includes(membership.role)
+
+      if (pathname === '/api/v1/historical-documents' && request.method() === 'GET') {
+        const statusParam = url.searchParams.get('status') || 'active'
+        const searchQ = (url.searchParams.get('search') || '').trim().toLowerCase()
+        const filtered = histDocs.filter((d) => {
+          if (statusParam === 'active' && !d.is_active) return false
+          if (statusParam === 'archived' && d.is_active) return false
+          if (searchQ && !String(d.title).toLowerCase().includes(searchQ)) return false
+          return true
+        })
+        await fulfillJson(route, 200, {
+          items: filtered,
+          total: filtered.length,
+          page: 1,
+          page_size: 15,
+        })
+        return
+      }
+      if (pathname === '/api/v1/historical-documents/bulk' && request.method() === 'POST') {
+        if (!isAdmin) {
+          await fulfillJson(route, 403, { detail: 'Admins required.' })
+          return
+        }
+        const docId = `hdoc-${histDocs.length + 1}`
+        const createdDoc = {
+          id: docId,
+          company_id: companyId,
+          title: 'Uploaded Sample Quotation',
+          original_filename: 'uploaded-sample.pdf',
+          safe_filename: 'uploaded-sample.pdf',
+          file_extension: 'pdf',
+          mime_type: 'application/pdf',
+          file_size_bytes: 2048,
+          sha256_hash: `${histDocs.length}`.padStart(64, 'b'),
+          document_date: '2026-12-17',
+          source_reference: null,
+          external_ai_authorized: false,
+          processing_status: 'queued',
+          extraction_status: 'pending',
+          review_status: 'unreviewed',
+          indexing_status: 'pending',
+          page_count: null,
+          ocr_used: false,
+          ocr_status: 'not_needed',
+          extraction_confidence: null,
+          attempt_count: 0,
+          last_error_code: null,
+          last_error_message: null,
+          reviewed_by: null,
+          reviewed_at: null,
+          review_notes: null,
+          is_active: true,
+          version: 1,
+          created_at: '2026-12-17T00:00:00Z',
+          updated_at: '2026-12-17T00:00:00Z',
+          _items: [],
+        }
+        histDocs.unshift(createdDoc)
+        await fulfillJson(route, 200, {
+          uploaded_count: 1,
+          duplicate_count: 0,
+          rejected_count: 0,
+          results: [
+            {
+              filename: 'uploaded-sample.pdf',
+              status: 'uploaded',
+              document: createdDoc,
+              job: null,
+              detail: null,
+              error_code: null,
+            },
+          ],
+        })
+        return
+      }
+      if (pathname === '/api/v1/historical-documents/search' && request.method() === 'POST') {
+        const body = (request.postDataJSON() as Record<string, unknown>) ?? {}
+        const q = String(body.query ?? '').toLowerCase()
+        const revFilter = body.review_statuses as string[] | null | undefined
+        const results: Array<Record<string, unknown>> = []
+        for (const d of histDocs) {
+          if (!d.is_active || d.review_status === 'rejected') continue
+          if (revFilter && !revFilter.includes(String(d.review_status))) continue
+          const items = (d._items as Array<Record<string, unknown>>) ?? []
+          for (const it of items) {
+            if (q && !String(it.description).toLowerCase().includes(q.split(' ')[0])) continue
+            const isApproved = d.review_status === 'approved'
+            results.push({
+              chunk_id: `chunk-${it.id}`,
+              document_id: d.id,
+              document_title: d.title,
+              document_date: d.document_date,
+              currency_code: 'INR',
+              source_reference: d.source_reference,
+              item_id: it.id,
+              chunk_type: 'material_item',
+              source_locator: it.source_locator ?? 'Page 1, Table 1, Row 1',
+              page_number: 1,
+              section_title: 'Material',
+              normalized_content: `${it.description} | Qty ${it.quantity_normalized} ${it.unit_normalized} | INR ${it.unit_rate_normalized}`,
+              exact_codes: it.normalized_spec_tokens ?? [],
+              review_status: d.review_status,
+              is_trusted_approved: isApproved,
+              unreviewed_warning: isApproved
+                ? null
+                : `Unreviewed historical evidence (${d.review_status}) — verify before quoting.`,
+              metadata: {},
+              matched_signals: ['exact_spec', 'semantic_vector'],
+              vector_similarity: 0.92,
+              rrf_score: 0.041,
+            })
+          }
+        }
+        await fulfillJson(route, 200, {
+          query: String(body.query ?? ''),
+          exact_terms: ['4c', '16sqmm'],
+          semantic_search_used: Boolean(body.use_semantic ?? true),
+          semantic_notice: null,
+          embedding_config_version: 'gemini-embedding-001:d1536:l2:v1',
+          total: results.length,
+          results,
+        })
+        return
+      }
+
+      const parts = pathname.split('/')
+      const docId = parts[4] ?? ''
+      const action = parts[5] ?? ''
+      const docIdx = histDocs.findIndex((d) => d.id === docId)
+      if (docIdx === -1) {
+        await fulfillJson(route, 404, { detail: 'Historical document not found.' })
+        return
+      }
+      const targetDoc = histDocs[docIdx]
+      if (!action && request.method() === 'GET') {
+        await fulfillJson(route, 200, {
+          document: targetDoc,
+          latest_job: null,
+          extraction: {
+            document_id: targetDoc.id,
+            company_id: companyId,
+            extraction_method: 'deterministic',
+            quotation_reference_raw: targetDoc.source_reference,
+            quotation_date_raw: '15-06-2026',
+            quotation_date_normalized: targetDoc.document_date,
+            currency_raw: 'INR',
+            currency_normalized: 'INR',
+            quoted_total_raw: '45000',
+            quoted_total_normalized: '45000.00',
+            tax_rate_normalized: '18.00',
+            commercial_terms: [],
+            source_locators: {},
+            extraction_warnings: [],
+            financial_inconsistency_flagged: false,
+          },
+          items: targetDoc._items ?? [],
+          chunk_count: ((targetDoc._items as Array<unknown>) ?? []).length,
+        })
+        return
+      }
+      if (action === 'file' && request.method() === 'GET') {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/pdf',
+          body: Buffer.from('%PDF-1.4\n%%EOF\n'),
+        })
+        return
+      }
+      if (action === 'review' && request.method() === 'PUT') {
+        if (!isReviewer) {
+          await fulfillJson(route, 403, { detail: 'Forbidden' })
+          return
+        }
+        const body = request.postDataJSON() as Record<string, unknown>
+        targetDoc.review_status = 'needs_correction'
+        targetDoc.version = Number(targetDoc.version) + 1
+        targetDoc._items = (body.items as Array<Record<string, unknown>>) ?? []
+        await fulfillJson(route, 200, targetDoc)
+        return
+      }
+      if (action === 'decision' && request.method() === 'POST') {
+        if (!isAdmin) {
+          await fulfillJson(route, 403, { detail: 'Forbidden' })
+          return
+        }
+        const body = request.postDataJSON() as Record<string, unknown>
+        targetDoc.review_status = String(body.decision ?? 'approved')
+        targetDoc.version = Number(targetDoc.version) + 1
+        await fulfillJson(route, 200, targetDoc)
+        return
+      }
+      if (action === 'archive' && request.method() === 'POST') {
+        targetDoc.is_active = false
+        targetDoc.version = Number(targetDoc.version) + 1
+        await fulfillJson(route, 200, targetDoc)
+        return
+      }
+      if (action === 'restore' && request.method() === 'POST') {
+        targetDoc.is_active = true
+        targetDoc.version = Number(targetDoc.version) + 1
+        await fulfillJson(route, 200, targetDoc)
+        return
+      }
+      if (!action && request.method() === 'DELETE') {
+        histDocs.splice(docIdx, 1)
+        await fulfillJson(route, 200, { deleted_id: docId, storage_cleaned: true })
+        return
+      }
+    }
+
+    if (
       pathname === '/api/v1/customers' ||
       pathname.startsWith('/api/v1/customers/')
     ) {

@@ -30,6 +30,9 @@ const DocumentTemplatesPage = lazy(() =>
 const ForgotPasswordPage = lazy(() =>
   import('@/pages/ForgotPasswordPage').then((m) => ({ default: m.ForgotPasswordPage })),
 )
+const KnowledgeBasePage = lazy(() =>
+  import('@/pages/KnowledgeBasePage').then((m) => ({ default: m.KnowledgeBasePage })),
+)
 const LoginPage = lazy(() =>
   import('@/pages/LoginPage').then((m) => ({ default: m.LoginPage })),
 )
@@ -190,6 +193,16 @@ export function AppRoutes() {
           <ProtectedRoute>
             <CompanyRequiredRoute>
               <ServicesPage />
+            </CompanyRequiredRoute>
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/knowledge-base"
+        element={
+          <ProtectedRoute>
+            <CompanyRequiredRoute>
+              <KnowledgeBasePage />
             </CompanyRequiredRoute>
           </ProtectedRoute>
         }

@@ -42,6 +42,17 @@ def validate_ai_signing_secret(secret: str | None) -> str:
     return cleaned
 
 
+def validate_worker_signing_secret(secret: str | None) -> str:
+    """Ensure a dedicated server-side historical worker HMAC secret is configured."""
+    cleaned = (secret or "").strip()
+    if len(cleaned) < 32:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Dedicated historical worker attestation signing key is not configured on the server.",
+        )
+    return cleaned
+
+
 def sign_hmac_sha256_hex(secret: str, message: str) -> str:
     """Compute lowercase HMAC-SHA256 hex signature (RFC 2104)."""
     return hmac.new(
@@ -197,6 +208,160 @@ def build_ai_usage_complete_canonical_message(
             "true" if usage_is_partial else "false",
             "" if duration_ms is None else str(duration_ms),
             error_category or "",
+            str(expires_at_epoch),
+        ]
+    )
+
+
+def build_worker_claim_canonical_message(
+    *,
+    key_id: str,
+    worker_user_id: UUID,
+    worker_id: str,
+    lease_seconds: int,
+    per_tenant_limit: int,
+    expires_at_epoch: int,
+) -> str:
+    return "\n".join(
+        [
+            "wirequote:worker-claim:v1",
+            key_id.strip(),
+            str(worker_user_id).lower(),
+            worker_id.strip(),
+            str(lease_seconds),
+            str(per_tenant_limit),
+            str(expires_at_epoch),
+        ]
+    )
+
+
+def build_worker_heartbeat_canonical_message(
+    *,
+    key_id: str,
+    worker_user_id: UUID,
+    job_id: UUID,
+    worker_id: str,
+    lease_seconds: int,
+    progress_pct: int,
+    expires_at_epoch: int,
+) -> str:
+    return "\n".join(
+        [
+            "wirequote:worker-heartbeat:v1",
+            key_id.strip(),
+            str(worker_user_id).lower(),
+            str(job_id).lower(),
+            worker_id.strip(),
+            str(lease_seconds),
+            str(progress_pct),
+            str(expires_at_epoch),
+        ]
+    )
+
+
+def build_worker_extract_canonical_message(
+    *,
+    key_id: str,
+    worker_user_id: UUID,
+    job_id: UUID,
+    worker_id: str,
+    expires_at_epoch: int,
+) -> str:
+    return "\n".join(
+        [
+            "wirequote:worker-extract:v1",
+            key_id.strip(),
+            str(worker_user_id).lower(),
+            str(job_id).lower(),
+            worker_id.strip(),
+            str(expires_at_epoch),
+        ]
+    )
+
+
+def build_worker_index_canonical_message(
+    *,
+    key_id: str,
+    worker_user_id: UUID,
+    job_id: UUID,
+    worker_id: str,
+    expires_at_epoch: int,
+) -> str:
+    return "\n".join(
+        [
+            "wirequote:worker-index:v1",
+            key_id.strip(),
+            str(worker_user_id).lower(),
+            str(job_id).lower(),
+            worker_id.strip(),
+            str(expires_at_epoch),
+        ]
+    )
+
+
+def build_worker_fail_canonical_message(
+    *,
+    key_id: str,
+    worker_user_id: UUID,
+    job_id: UUID,
+    worker_id: str,
+    error_code: str,
+    retryable: bool,
+    expires_at_epoch: int,
+) -> str:
+    return "\n".join(
+        [
+            "wirequote:worker-fail:v1",
+            key_id.strip(),
+            str(worker_user_id).lower(),
+            str(job_id).lower(),
+            worker_id.strip(),
+            error_code,
+            "true" if retryable else "false",
+            str(expires_at_epoch),
+        ]
+    )
+
+
+def build_worker_ai_begin_canonical_message(
+    *,
+    key_id: str,
+    worker_user_id: UUID,
+    job_id: UUID,
+    company_id: UUID,
+    request_id: UUID,
+    expires_at_epoch: int,
+) -> str:
+    return "\n".join(
+        [
+            "wirequote:worker-ai-begin:v1",
+            key_id.strip(),
+            str(worker_user_id).lower(),
+            str(job_id).lower(),
+            str(company_id).lower(),
+            str(request_id).lower(),
+            str(expires_at_epoch),
+        ]
+    )
+
+
+def build_worker_ai_complete_canonical_message(
+    *,
+    key_id: str,
+    worker_user_id: UUID,
+    job_id: UUID,
+    company_id: UUID,
+    request_id: UUID,
+    expires_at_epoch: int,
+) -> str:
+    return "\n".join(
+        [
+            "wirequote:worker-ai-complete:v1",
+            key_id.strip(),
+            str(worker_user_id).lower(),
+            str(job_id).lower(),
+            str(company_id).lower(),
+            str(request_id).lower(),
             str(expires_at_epoch),
         ]
     )

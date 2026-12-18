@@ -606,3 +606,50 @@
    - Application-level atomic token reservations rely on conservative `~3 chars/token` input estimates plus `max_output_tokens`, so quota accounting cannot guarantee exact 1:1 parity with Google Gemini billing when dynamic thinking tokens (`thoughts_token_count`) or client timeouts occur.
    - Live `61s+` wall-clock expired lease reaping is validated via `verify_milestone_4_1.sql` Part B (`ROLLBACK`) and offline unit tests (`test_ai_infrastructure.py`) rather than an inline 61-second sleep during `run-all-tests.ps1 -IncludeLiveE2E`.
    - Stopping here before **Milestone 4.2** pending user approval.
+
+---
+
+### Milestone 4.2: Historical Document Intelligence (Completed & Live-Verified)
+
+**Status:** Completed (Migrations `0016`–`0021` Applied & Verified; Local Docker PG16+`pgvector`, Live Supabase, Live Synthetic Gemini/OCR Evals & Live Playwright E2E Verified)
+**Date:** 2026-12-18
+
+#### Completed Tasks
+
+1. **Database Schema, Security Hardening & Invalidation Migrations (`0016`–`0021`)**
+   - Created and applied additive migrations `0016_historical_document_intelligence.sql`, `0017_historical_worker_ai_usage_completion_fix.sql`, `0018_historical_hybrid_search_runtime_fix.sql`, `0019_historical_worker_security_hardening.sql`, `0020_historical_chunk_item_fk_set_null_fix.sql`, and `0021_historical_review_chunk_invalidation.sql`, plus verification scripts (`verify_milestone_4_2.sql`, `verify_0017`–`verify_0021`, `audit_historical_stale_chunks_post_0021.sql`) and reusable local Docker PG16+`pgvector` harness ([scripts/verify-migrations-pg16.ps1](scripts/verify-migrations-pg16.ps1)).
+   - Enforced `pgvector` (`extensions.vector(1536)` + HNSW), private storage bucket `historical-documents` (`25 MB` PDF/DOCX limit), RLS `SELECT`-only isolation with zero direct table writes, strict isolation from live `quotations`, dedicated zero-membership worker account (`WORKER_SUPABASE_*`), RLS-locked `private.worker_attestation_secrets` HMAC verification, lease-scoped Storage reads (`_can_worker_read_historical_document`), `FOR UPDATE` unexpired-lease heartbeat guards, DB-validated delegated AI quota enforcement, `ON DELETE SET NULL` chunk-item FK integrity (`0020`), automatic stale chunk/embedding deletion upon human review edits (`0021`), `40001` concurrency guard against active `indexing_only` jobs (`0021`), and non-destructive `indexing_only` DB re-indexing (`0021`).
+   - Confirmed clean read-only post-`0021` audit state across isolated E2E tenants (`READONLY_E2E_AUDIT: docs=0 chunks=0 embeddings=0`).
+
+2. **Extraction Pipeline, Chunking, Storage Cache Hardening & Standalone Worker**
+   - Added MIT/BSD-3-Clause extraction stack (`pdfplumber==0.11.11`, `pdfminer.six==20260107`, `pypdf==7.4.0`, `pypdfium2==5.15.2`, `python-docx==1.2.0`; AGPL `pymupdf` excluded) in `backend/requirements.txt` and `backend/requirements.lock`.
+   - Implemented `backend/app/services/historical/` (`file_security.py`, `extractor.py`, `structured_parser.py`, `chunking.py`, `search.py`, `pipeline.py`), `backend/app/services/quotation_attestation.py` (7 domain-separated worker HMAC attestation builders), `backend/worker.py`, `backend/app/schemas/historical.py`, `backend/app/api/routes/historical.py`, and `backend/app/services/supabase_rest.py` (hardened historical upload `"cache-control": "0"` so authenticated downloads do not serve edge-cached stale bytes after lease revocation or deletion; accurate `storage_cleaned` status reporting on permanent deletion; `:.2f` Decimal money formatting in chunk generation and `_extraction_payload_from_db_records` for `indexing_only`).
+
+3. **Frontend Knowledge Base Workspace & Documentation**
+   - Created `frontend/src/types/historical.ts`, `/api/v1/historical-documents` client methods + `DELETE` support in `frontend/src/lib/api.ts`, lazy route `/knowledge-base` in `App.tsx`, `Knowledge Base` sidebar navigation in `DashboardLayout.tsx`, `frontend/src/pages/KnowledgeBasePage.tsx` (bulk upload, retry/cancel/re-index via `indexing_only`, extraction inspector with raw vs. normalized provenance, unreviewed/financial warning banners, review edit persistence, owner/admin approval/rejection, archive/restore, permanent delete confirmation, hybrid search), `KnowledgeBasePage.test.tsx`, `mock-backend.ts`, and `e2e/mocked` + `e2e/live` suites.
+   - Created [docs/HISTORICAL_DOCUMENT_INTELLIGENCE.md](docs/HISTORICAL_DOCUMENT_INTELLIGENCE.md), [docs/DOCUMENT_PROCESSING_PIPELINE.md](docs/DOCUMENT_PROCESSING_PIPELINE.md), and [docs/HYBRID_RETRIEVAL.md](docs/HYBRID_RETRIEVAL.md), and updated [ARCHITECTURE.md](ARCHITECTURE.md).
+
+4. **Synthetic Live Gemini Extraction, OCR & Hybrid Retrieval Evaluations (`test_ai_live_opt_in.py`)**
+   - Executed `RUN_LIVE_AI_SMOKE=true` synthetic evaluation suite (**3 passed, 2 deselected in 112.80s**):
+     - **Gemini Structured Extraction (`scenarios=2`):** `narrative_items=3`, `rate_exact_match=3/3`, `injection_blocked=True`, `noisy_missing_rate_preserved=True`.
+     - **Gemini Live Embedding & RRF Hybrid Retrieval (`gemini-embedding-001`):** `semantic_768={'recall@1': 1.0, 'recall@3': 1.0, 'mrr': 1.0}`, `semantic_1536={'recall@1': 1.0, 'recall@3': 1.0, 'mrr': 1.0}`, `hybrid_1536_rrf_recall@1=1.000`.
+     - **Synthetic OCR Evaluation:** `host_tesseract=False`, `raster_size=(1191, 1684)`, `fail_closed_verified=True`, `ocr_header_footer_dedup=True`, `parsed_ref=WQ-SCAN-01`.
+
+5. **Verification Results (Individual Stage & Targeted Runs Observed — Preserving Unaffected Stages)**
+   - **Local PostgreSQL 16 + `pgvector` Container Suite (`.\scripts\verify-migrations-pg16.ps1`):** **Passed** (`0001`–`0021` + 5 verification scripts, `1m3s`, exit code `0`).
+   - **Stages 1–4 of `.\scripts\run-all-tests.ps1 -IncludeLiveE2E` (unchanged app/SQL code after run):**
+     - **Backend Offline `pytest` (`-m "not live_supabase and not live_ai"`):** **123 passed, 14 deselected, 1 warning** (`53.51s` — includes `pglast`/`libpg_query` AST validation across `0001`–`0021` & `audit_historical_stale_chunks_post_0021.sql`).
+     - **Frontend Lint (`oxlint`):** **0 warnings, 0 errors** (`2.3s`, `105` files, `116` rules).
+     - **Frontend Unit/Integration (`vitest run`):** **16 files passed, 56 tests passed, 0 failed, 0 skipped** (`21.67s`).
+     - **Frontend Production Build (`tsc -b && vite build`):** **Succeeded** (`1.04s`, `116` modules transformed, `0` warnings; `vendor-react` `257.67 kB`, `vendor-supabase` `218.88 kB`, entry `index` `53.14 kB`).
+   - **Stage 5 Live Backend Suites (`-m "live_supabase and not live_ai"`):** **9 passed, 1 failed (`325.53s`)** in the full-runner Stage 5 execution (`test_historical_live.py` failed at line 840 on un-cache-busted `GET /storage/v1/object/authenticated/...`); after adding `cb` query parameter + `Cache-Control: no-cache` in `test_historical_live.py` (test-only edit), targeted rerun `pytest backend\tests\test_historical_live.py -v -s` **Passed (`1 passed in 53.80s`)**, verifying edited rate invalidation (`475.00` searchable, `450.00` gone), `indexing_only` re-indexing, worker lease revocation, RBAC, tenant isolation, and Storage delete verification.
+   - **Stage 6 Playwright Chromium Mocked E2E (`npx playwright test --project=chromium-mocked --workers=1`):** **16 passed, 0 failed, 0 skipped** (`3.7m`).
+   - **Stage 7 Playwright Chromium Live E2E (`npx playwright test --project=chromium-live --workers=1`):** **11 passed, 0 failed, 0 skipped** (`3.5m`).
+   - **Run Composition & Regression Totals:** Across these observed runs (Stages 1–4 + 9 live suites from the Stage 5 run + 1 targeted `test_historical_live.py` rerun + standalone `chromium-mocked` + standalone `chromium-live`), **216 tests passed (`123` offline pytest + `10` live Supabase pytest + `56` Vitest + `16` mocked Playwright + `11` live Playwright), 0 failed, 0 skipped**, plus **3** live opt-in synthetic Gemini/OCR evaluations (`112.80s`), **0** lint errors, and clean PG16+`pgvector` SQL verification (`1m3s`). (`scripts/run-all-tests.ps1` overall deadline updated to `1200s` for `--IncludeLiveE2E`; not re-run monolithically after individual stage completions per user direction.)
+   - **Git Exclusion & Credential Safety:** `git ls-files "*.env*"` lists only `.env.example`, `backend/.env.example`, `frontend/.env.e2e.example`, and `frontend/.env.example`; zero real `.env` files or secrets tracked or exposed.
+
+6. **Remaining Limitations**
+   - **OCR Binary Availability on Host:** `shutil.which("tesseract")` is `False` on the current Windows host, so `ocr_unavailable` fail-closed handling is live-ready while real scanned-PDF OCR requires installing Tesseract (`pytesseract` + `tesseract` binary on `PATH`) in the worker runtime.
+   - **Hybrid Search Index Scan Plan (Deferred Optimization):** `hybrid_search_historical_chunks` still uses a single-pass `eligible` CTE (`ts_rank_cd`, `exact_codes`, cosine `<=>`), deferring separate per-channel ANN HNSW (`LIMIT k`) / GIN candidate CTE decomposition to a future scaling milestone.
+   - **Real Archive Non-Upload Boundary:** Real contractor quotations in `E:\WireQuote-References\all_quotations` were intentionally not uploaded to external AI or Supabase storage.
+   - Stopping here before **Milestone 4.3** pending user approval.

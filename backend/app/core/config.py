@@ -66,6 +66,24 @@ class Settings(BaseSettings):
     ai_usage_attestation_secret: str | None = Field(default=None, repr=False)
     ai_usage_attestation_ttl_seconds: int = Field(default=300, ge=60, le=900)
 
+    # Server-only Historical Document Intelligence & Worker Settings (Milestone 4.2)
+    historical_storage_bucket: str = "historical-documents"
+    historical_max_file_bytes: int = Field(default=26_214_400, ge=1024, le=104_857_600)
+    historical_max_batch_files: int = Field(default=20, ge=1, le=100)
+    historical_max_docx_uncompressed_bytes: int = Field(default=67_108_864, ge=1_048_576, le=268_435_456)
+    historical_max_docx_entries: int = Field(default=2500, ge=50, le=10000)
+    historical_max_docx_compression_ratio: int = Field(default=100, ge=10, le=500)
+    historical_ocr_enabled: bool = False
+    historical_embedding_dimensions: int = Field(default=1536, ge=768, le=1536)
+    historical_embedding_config_version: str = "gemini-embedding-001:d1536:l2:v1"
+    historical_worker_key_id: str = "worker-v1"
+    historical_worker_secret: str | None = Field(default=None, repr=False)
+    historical_worker_attestation_ttl_seconds: int = Field(default=300, ge=60, le=900)
+    historical_worker_lease_seconds: int = Field(default=180, ge=30, le=900)
+    historical_worker_per_tenant_limit: int = Field(default=2, ge=1, le=20)
+    worker_supabase_email: str | None = Field(default=None, repr=False)
+    worker_supabase_password: str | None = Field(default=None, repr=False)
+
     model_config = SettingsConfigDict(
         env_file=BASE_DIR / ".env",
         env_file_encoding="utf-8",
@@ -177,6 +195,26 @@ class Settings(BaseSettings):
         if not self.is_ai_provider_configured:
             return "AI provider credentials are not configured on the server."
         return None
+
+    @property
+    def normalized_historical_worker_secret(self) -> str | None:
+        """Return trimmed worker HMAC secret or None if unset."""
+        if not self.historical_worker_secret:
+            return None
+        cleaned = self.historical_worker_secret.strip()
+        return cleaned or None
+
+    @property
+    def is_historical_worker_configured(self) -> bool:
+        """Return True when standalone background worker auth + HMAC secret are configured."""
+        return bool(
+            self.is_supabase_configured
+            and self.normalized_historical_worker_secret
+            and self.worker_supabase_email
+            and self.worker_supabase_email.strip()
+            and self.worker_supabase_password
+            and self.worker_supabase_password.strip()
+        )
 
 
 @lru_cache

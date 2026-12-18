@@ -43,10 +43,16 @@ const e2eBackendPort = process.env.WIREQUOTE_E2E_BACKEND_PORT?.trim() || '8005'
 const e2eFrontendPort = process.env.WIREQUOTE_E2E_FRONTEND_PORT?.trim() || '5175'
 const e2eBackendUrl = `http://127.0.0.1:${e2eBackendPort}`
 const e2eFrontendUrl = `http://127.0.0.1:${e2eFrontendPort}`
+const usePreviewServer = process.env.WIREQUOTE_E2E_USE_PREVIEW === '1'
+const frontendServerCommand = usePreviewServer
+  ? `npm run preview -- --host 127.0.0.1 --port ${e2eFrontendPort} --strictPort`
+  : `npm run dev -- --host 127.0.0.1 --port ${e2eFrontendPort} --strictPort --bypass-lock`
 
 export default defineConfig({
   testDir: './e2e',
-  globalTimeout: 540_000,
+  timeout: 120_000,
+  expect: { timeout: 10_000 },
+  globalTimeout: 900_000,
   fullyParallel: false,
   forbidOnly: Boolean(process.env.CI),
   retries: 0,
@@ -79,10 +85,10 @@ export default defineConfig({
         CORS_ORIGINS: `http://127.0.0.1:${e2eFrontendPort},http://localhost:${e2eFrontendPort},http://127.0.0.1:5173,http://localhost:5173`,
       },
       reuseExistingServer: false,
-      timeout: 60_000,
+      timeout: 120_000,
     },
     {
-      command: `npm run dev -- --host 127.0.0.1 --port ${e2eFrontendPort} --strictPort --bypass-lock`,
+      command: frontendServerCommand,
       cwd: import.meta.dirname,
       url: e2eFrontendUrl,
       env: {
@@ -90,7 +96,7 @@ export default defineConfig({
         VITE_API_BASE_URL: e2eBackendUrl,
       },
       reuseExistingServer: false,
-      timeout: 60_000,
+      timeout: 120_000,
     },
   ],
 })

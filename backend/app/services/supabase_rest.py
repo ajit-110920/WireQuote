@@ -1712,6 +1712,7 @@ class SupabaseRestClient:
             "Authorization": f"Bearer {access_token}",
             "Content-Type": content_type,
             "x-upsert": "false",
+            "cache-control": "0",
         }
         client = self._get_shared_client()
         try:
@@ -2083,6 +2084,606 @@ class SupabaseRestClient:
         )
         return result if isinstance(result, dict) else {}
 
+    # =========================================================================
+    # Historical Document Intelligence (Milestone 4.2)
+    # =========================================================================
+    async def create_historical_document_with_job_rpc(
+        self,
+        *,
+        company_id: UUID,
+        document_id: UUID,
+        title: str,
+        original_filename: str,
+        safe_filename: str,
+        file_extension: str,
+        mime_type: str,
+        file_size_bytes: int,
+        sha256_hash: str,
+        storage_path: str,
+        document_date: str | None,
+        source_reference: str | None,
+        external_ai_authorized: bool,
+        access_token: str,
+    ) -> dict[str, Any]:
+        result = await self._request(
+            "POST",
+            "/rpc/create_historical_document_with_job",
+            access_token,
+            json_body={
+                "p_company_id": str(company_id),
+                "p_document_id": str(document_id),
+                "p_title": title,
+                "p_original_filename": original_filename,
+                "p_safe_filename": safe_filename,
+                "p_file_extension": file_extension,
+                "p_mime_type": mime_type,
+                "p_file_size_bytes": file_size_bytes,
+                "p_sha256_hash": sha256_hash,
+                "p_storage_path": storage_path,
+                "p_document_date": document_date,
+                "p_source_reference": source_reference,
+                "p_external_ai_authorized": external_ai_authorized,
+            },
+        )
+        if isinstance(result, dict) and "document" in result:
+            return result
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Unexpected response while registering historical document.",
+        )
+
+    async def list_historical_documents(
+        self,
+        *,
+        company_id: UUID,
+        access_token: str,
+        search: str | None = None,
+        processing_status: str | None = None,
+        review_status: str | None = None,
+        is_active: bool | None = True,
+        page: int = 1,
+        page_size: int = 20,
+    ) -> tuple[list[dict[str, Any]], int]:
+        offset = max(0, (page - 1) * page_size)
+        params: dict[str, str] = {
+            "company_id": f"eq.{company_id}",
+            "select": (
+                "id,company_id,title,original_filename,safe_filename,file_extension,mime_type,"
+                "file_size_bytes,sha256_hash,document_date,source_reference,external_ai_authorized,"
+                "processing_status,extraction_status,review_status,indexing_status,page_count,"
+                "ocr_used,ocr_status,extraction_confidence,attempt_count,last_error_code,"
+                "last_error_message,reviewed_by,reviewed_at,review_notes,is_active,version,"
+                "created_at,updated_at"
+            ),
+            "order": "created_at.desc,id.desc",
+            "limit": str(page_size),
+            "offset": str(offset),
+        }
+        if is_active is not None:
+            params["is_active"] = f"eq.{'true' if is_active else 'false'}"
+        if processing_status:
+            params["processing_status"] = f"eq.{processing_status}"
+        if review_status:
+            params["review_status"] = f"eq.{review_status}"
+        if search:
+            sanitized = "".join(
+                ch for ch in search.strip() if ch not in {",", "(", ")", "*", "%", "\\", "\x00"}
+            ).strip()
+            if sanitized:
+                params["or"] = f"(title.ilike.*{sanitized}*,source_reference.ilike.*{sanitized}*,original_filename.ilike.*{sanitized}*)"
+
+        rows, headers = await self._request_with_headers(
+            "GET",
+            "/historical_documents",
+            access_token,
+            params=params,
+            extra_headers={"Prefer": "count=exact"},
+        )
+        items = rows if isinstance(rows, list) else []
+        total = len(items)
+        content_range = headers.get("content-range") or headers.get("Content-Range")
+        if content_range and "/" in content_range:
+            tail = content_range.rsplit("/", 1)[-1].strip()
+            if tail.isdigit():
+                total = int(tail)
+        return items, total
+
+    async def get_historical_document_row(
+        self,
+        *,
+        company_id: UUID,
+        document_id: UUID,
+        access_token: str,
+    ) -> dict[str, Any] | None:
+        rows = await self._request(
+            "GET",
+            "/historical_documents",
+            access_token,
+            params={
+                "company_id": f"eq.{company_id}",
+                "id": f"eq.{document_id}",
+                "select": "*",
+                "limit": "1",
+            },
+        )
+        return rows[0] if isinstance(rows, list) and rows else None
+
+    async def get_historical_document_detail(
+        self,
+        *,
+        company_id: UUID,
+        document_id: UUID,
+        access_token: str,
+    ) -> dict[str, Any] | None:
+        doc = await self.get_historical_document_row(
+            company_id=company_id,
+            document_id=document_id,
+            access_token=access_token,
+        )
+        if not doc:
+            return None
+
+        jobs = await self._request(
+            "GET",
+            "/historical_processing_jobs",
+            access_token,
+            params={
+                "company_id": f"eq.{company_id}",
+                "document_id": f"eq.{document_id}",
+                "select": "*",
+                "order": "created_at.desc",
+                "limit": "1",
+            },
+        )
+        extractions = await self._request(
+            "GET",
+            "/historical_quotation_extractions",
+            access_token,
+            params={
+                "company_id": f"eq.{company_id}",
+                "document_id": f"eq.{document_id}",
+                "select": "*",
+                "limit": "1",
+            },
+        )
+        items = await self._request(
+            "GET",
+            "/historical_quotation_items",
+            access_token,
+            params={
+                "company_id": f"eq.{company_id}",
+                "document_id": f"eq.{document_id}",
+                "select": "*",
+                "order": "line_index.asc",
+            },
+        )
+        _, chunk_headers = await self._request_with_headers(
+            "GET",
+            "/historical_document_chunks",
+            access_token,
+            params={
+                "company_id": f"eq.{company_id}",
+                "document_id": f"eq.{document_id}",
+                "select": "id",
+                "limit": "1",
+            },
+            extra_headers={"Prefer": "count=exact"},
+        )
+        chunk_count = 0
+        cr = chunk_headers.get("content-range") or chunk_headers.get("Content-Range")
+        if cr and "/" in cr and cr.rsplit("/", 1)[-1].strip().isdigit():
+            chunk_count = int(cr.rsplit("/", 1)[-1].strip())
+
+        return {
+            "document": doc,
+            "latest_job": jobs[0] if isinstance(jobs, list) and jobs else None,
+            "extraction": extractions[0] if isinstance(extractions, list) and extractions else None,
+            "items": items if isinstance(items, list) else [],
+            "chunk_count": chunk_count,
+        }
+
+    async def retry_historical_document_job_rpc(
+        self,
+        *,
+        company_id: UUID,
+        document_id: UUID,
+        stage: str,
+        external_ai_authorized: bool | None,
+        access_token: str,
+    ) -> dict[str, Any]:
+        result = await self._request(
+            "POST",
+            "/rpc/retry_historical_document_job",
+            access_token,
+            json_body={
+                "p_company_id": str(company_id),
+                "p_document_id": str(document_id),
+                "p_stage": stage,
+                "p_external_ai_authorized": external_ai_authorized,
+            },
+        )
+        return result if isinstance(result, dict) else {}
+
+    async def cancel_historical_document_job_rpc(
+        self,
+        *,
+        company_id: UUID,
+        document_id: UUID,
+        access_token: str,
+    ) -> dict[str, Any]:
+        result = await self._request(
+            "POST",
+            "/rpc/cancel_historical_document_job",
+            access_token,
+            json_body={
+                "p_company_id": str(company_id),
+                "p_document_id": str(document_id),
+            },
+        )
+        return result if isinstance(result, dict) else {}
+
+    async def save_historical_extraction_review_rpc(
+        self,
+        *,
+        company_id: UUID,
+        document_id: UUID,
+        expected_version: int,
+        metadata: dict[str, Any],
+        items: list[dict[str, Any]],
+        review_notes: str | None,
+        access_token: str,
+    ) -> dict[str, Any]:
+        result = await self._request(
+            "POST",
+            "/rpc/save_historical_extraction_review",
+            access_token,
+            json_body={
+                "p_company_id": str(company_id),
+                "p_document_id": str(document_id),
+                "p_expected_version": expected_version,
+                "p_metadata": metadata,
+                "p_items": items,
+                "p_review_notes": review_notes,
+            },
+        )
+        return result if isinstance(result, dict) else {}
+
+    async def approve_or_reject_historical_extraction_rpc(
+        self,
+        *,
+        company_id: UUID,
+        document_id: UUID,
+        decision: str,
+        expected_version: int,
+        review_notes: str | None,
+        access_token: str,
+    ) -> dict[str, Any]:
+        result = await self._request(
+            "POST",
+            "/rpc/approve_or_reject_historical_extraction",
+            access_token,
+            json_body={
+                "p_company_id": str(company_id),
+                "p_document_id": str(document_id),
+                "p_decision": decision,
+                "p_expected_version": expected_version,
+                "p_review_notes": review_notes,
+            },
+        )
+        return result if isinstance(result, dict) else {}
+
+    async def set_historical_document_active_state_rpc(
+        self,
+        *,
+        company_id: UUID,
+        document_id: UUID,
+        is_active: bool,
+        access_token: str,
+    ) -> dict[str, Any]:
+        result = await self._request(
+            "POST",
+            "/rpc/set_historical_document_active_state",
+            access_token,
+            json_body={
+                "p_company_id": str(company_id),
+                "p_document_id": str(document_id),
+                "p_is_active": is_active,
+            },
+        )
+        return result if isinstance(result, dict) else {}
+
+    async def delete_historical_document_rpc(
+        self,
+        *,
+        company_id: UUID,
+        document_id: UUID,
+        access_token: str,
+    ) -> dict[str, Any]:
+        result = await self._request(
+            "POST",
+            "/rpc/delete_historical_document",
+            access_token,
+            json_body={
+                "p_company_id": str(company_id),
+                "p_document_id": str(document_id),
+            },
+        )
+        return result if isinstance(result, dict) else {}
+
+    async def hybrid_search_historical_chunks_rpc(
+        self,
+        *,
+        company_id: UUID,
+        query_text: str,
+        exact_terms: list[str],
+        query_embedding_text: str | None,
+        embedding_config_version: str,
+        date_from: str | None,
+        date_to: str | None,
+        chunk_types: list[str] | None,
+        review_statuses: list[str] | None,
+        limit: int,
+        rrf_k: int,
+        access_token: str,
+    ) -> list[dict[str, Any]]:
+        result = await self._request(
+            "POST",
+            "/rpc/hybrid_search_historical_chunks",
+            access_token,
+            json_body={
+                "p_company_id": str(company_id),
+                "p_query_text": query_text,
+                "p_exact_terms": exact_terms,
+                "p_query_embedding_text": query_embedding_text,
+                "p_embedding_config_version": embedding_config_version,
+                "p_date_from": date_from,
+                "p_date_to": date_to,
+                "p_chunk_types": chunk_types,
+                "p_review_statuses": review_statuses,
+                "p_limit": limit,
+                "p_rrf_k": rrf_k,
+            },
+        )
+        return result if isinstance(result, list) else []
+
+    async def claim_historical_processing_job_rpc(
+        self,
+        *,
+        worker_id: str,
+        lease_seconds: int,
+        per_tenant_limit: int,
+        expires_at_epoch: int,
+        key_id: str,
+        attestation_hmac: str,
+        worker_token: str,
+    ) -> dict[str, Any] | None:
+        result = await self._request(
+            "POST",
+            "/rpc/claim_historical_processing_job",
+            worker_token,
+            json_body={
+                "p_worker_id": worker_id,
+                "p_lease_seconds": lease_seconds,
+                "p_per_tenant_limit": per_tenant_limit,
+                "p_expires_at_epoch": expires_at_epoch,
+                "p_key_id": key_id,
+                "p_attestation_hmac": attestation_hmac,
+            },
+        )
+        return result if isinstance(result, dict) and "job" in result else None
+
+    async def heartbeat_historical_processing_job_rpc(
+        self,
+        *,
+        job_id: UUID,
+        worker_id: str,
+        lease_seconds: int,
+        progress_pct: int,
+        progress_message: str,
+        expires_at_epoch: int,
+        key_id: str,
+        attestation_hmac: str,
+        worker_token: str,
+    ) -> dict[str, Any]:
+        result = await self._request(
+            "POST",
+            "/rpc/heartbeat_historical_processing_job",
+            worker_token,
+            json_body={
+                "p_job_id": str(job_id),
+                "p_worker_id": worker_id,
+                "p_lease_seconds": lease_seconds,
+                "p_progress_pct": progress_pct,
+                "p_progress_message": progress_message,
+                "p_expires_at_epoch": expires_at_epoch,
+                "p_key_id": key_id,
+                "p_attestation_hmac": attestation_hmac,
+            },
+        )
+        return result if isinstance(result, dict) else {}
+
+    async def persist_historical_extraction_result_rpc(
+        self,
+        *,
+        job_id: UUID,
+        worker_id: str,
+        page_count: int,
+        ocr_used: bool,
+        ocr_status: str,
+        extraction_confidence: float,
+        extraction: dict[str, Any],
+        items: list[dict[str, Any]],
+        expires_at_epoch: int,
+        key_id: str,
+        attestation_hmac: str,
+        worker_token: str,
+    ) -> dict[str, Any]:
+        result = await self._request(
+            "POST",
+            "/rpc/persist_historical_extraction_result",
+            worker_token,
+            json_body={
+                "p_job_id": str(job_id),
+                "p_worker_id": worker_id,
+                "p_page_count": page_count,
+                "p_ocr_used": ocr_used,
+                "p_ocr_status": ocr_status,
+                "p_extraction_confidence": extraction_confidence,
+                "p_extraction": extraction,
+                "p_items": items,
+                "p_expires_at_epoch": expires_at_epoch,
+                "p_key_id": key_id,
+                "p_attestation_hmac": attestation_hmac,
+            },
+        )
+        return result if isinstance(result, dict) else {}
+
+    async def persist_historical_chunks_and_embeddings_rpc(
+        self,
+        *,
+        job_id: UUID,
+        worker_id: str,
+        chunks: list[dict[str, Any]],
+        expires_at_epoch: int,
+        key_id: str,
+        attestation_hmac: str,
+        worker_token: str,
+    ) -> dict[str, Any]:
+        result = await self._request(
+            "POST",
+            "/rpc/persist_historical_chunks_and_embeddings",
+            worker_token,
+            json_body={
+                "p_job_id": str(job_id),
+                "p_worker_id": worker_id,
+                "p_chunks": chunks,
+                "p_expires_at_epoch": expires_at_epoch,
+                "p_key_id": key_id,
+                "p_attestation_hmac": attestation_hmac,
+            },
+        )
+        return result if isinstance(result, dict) else {}
+
+    async def fail_historical_processing_job_rpc(
+        self,
+        *,
+        job_id: UUID,
+        worker_id: str,
+        error_code: str,
+        error_message: str,
+        retryable: bool,
+        expires_at_epoch: int,
+        key_id: str,
+        attestation_hmac: str,
+        worker_token: str,
+    ) -> dict[str, Any]:
+        result = await self._request(
+            "POST",
+            "/rpc/fail_historical_processing_job",
+            worker_token,
+            json_body={
+                "p_job_id": str(job_id),
+                "p_worker_id": worker_id,
+                "p_error_code": error_code,
+                "p_error_message": error_message,
+                "p_retryable": retryable,
+                "p_expires_at_epoch": expires_at_epoch,
+                "p_key_id": key_id,
+                "p_attestation_hmac": attestation_hmac,
+            },
+        )
+        return result if isinstance(result, dict) else {}
+
+    async def worker_record_ai_usage_begin_rpc(
+        self,
+        *,
+        job_id: UUID,
+        request_id: UUID,
+        operation_type: str,
+        provider: str,
+        model: str,
+        reserved_tokens: int,
+        lease_seconds: int,
+        expires_at_epoch: int,
+        ai_key_id: str,
+        ai_hmac: str,
+        worker_key_id: str,
+        worker_hmac: str,
+        worker_token: str,
+    ) -> dict[str, Any]:
+        result = await self._request(
+            "POST",
+            "/rpc/worker_record_ai_usage_begin",
+            worker_token,
+            json_body={
+                "p_job_id": str(job_id),
+                "p_request_id": str(request_id),
+                "p_operation_type": operation_type,
+                "p_provider": provider,
+                "p_model": model,
+                "p_reserved_tokens": reserved_tokens,
+                "p_lease_seconds": lease_seconds,
+                "p_expires_at_epoch": expires_at_epoch,
+                "p_ai_key_id": ai_key_id,
+                "p_ai_attestation_hmac": ai_hmac,
+                "p_worker_key_id": worker_key_id,
+                "p_worker_attestation_hmac": worker_hmac,
+            },
+        )
+        return result if isinstance(result, dict) else {}
+
+    async def worker_record_ai_usage_complete_rpc(
+        self,
+        *,
+        job_id: UUID,
+        request_id: UUID,
+        status_value: str,
+        provider: str,
+        model: str,
+        input_tokens: int | None,
+        output_tokens: int | None,
+        total_tokens: int | None,
+        estimated_cost_usd: Any,
+        attempt_count: int,
+        usage_is_partial: bool,
+        duration_ms: int | None,
+        error_category: str | None,
+        expires_at_epoch: int,
+        ai_key_id: str,
+        ai_hmac: str,
+        worker_key_id: str,
+        worker_hmac: str,
+        worker_token: str,
+    ) -> dict[str, Any]:
+        result = await self._request(
+            "POST",
+            "/rpc/worker_record_ai_usage_complete",
+            worker_token,
+            json_body={
+                "p_job_id": str(job_id),
+                "p_request_id": str(request_id),
+                "p_status": status_value,
+                "p_provider": provider,
+                "p_model": model,
+                "p_input_tokens": input_tokens,
+                "p_output_tokens": output_tokens,
+                "p_total_tokens": total_tokens,
+                "p_estimated_cost_usd": (
+                    f"{estimated_cost_usd:.6f}" if estimated_cost_usd is not None else None
+                ),
+                "p_attempt_count": attempt_count,
+                "p_usage_is_partial": usage_is_partial,
+                "p_duration_ms": duration_ms,
+                "p_error_category": error_category,
+                "p_expires_at_epoch": expires_at_epoch,
+                "p_ai_key_id": ai_key_id,
+                "p_ai_attestation_hmac": ai_hmac,
+                "p_worker_key_id": worker_key_id,
+                "p_worker_attestation_hmac": worker_hmac,
+            },
+        )
+        return result if isinstance(result, dict) else {}
+
     async def list_cleanable_finalization_attempts_rpc(
         self,
         *,
@@ -2117,6 +2718,606 @@ class SupabaseRestClient:
                 "p_company_id": str(company_id),
                 "p_quotation_id": str(quotation_id),
                 "p_attempt_id": str(attempt_id),
+            },
+        )
+        return result if isinstance(result, dict) else {}
+
+    # =========================================================================
+    # Historical Document Intelligence (Milestone 4.2)
+    # =========================================================================
+    async def create_historical_document_with_job_rpc(
+        self,
+        *,
+        company_id: UUID,
+        document_id: UUID,
+        title: str,
+        original_filename: str,
+        safe_filename: str,
+        file_extension: str,
+        mime_type: str,
+        file_size_bytes: int,
+        sha256_hash: str,
+        storage_path: str,
+        document_date: str | None,
+        source_reference: str | None,
+        external_ai_authorized: bool,
+        access_token: str,
+    ) -> dict[str, Any]:
+        result = await self._request(
+            "POST",
+            "/rpc/create_historical_document_with_job",
+            access_token,
+            json_body={
+                "p_company_id": str(company_id),
+                "p_document_id": str(document_id),
+                "p_title": title,
+                "p_original_filename": original_filename,
+                "p_safe_filename": safe_filename,
+                "p_file_extension": file_extension,
+                "p_mime_type": mime_type,
+                "p_file_size_bytes": file_size_bytes,
+                "p_sha256_hash": sha256_hash,
+                "p_storage_path": storage_path,
+                "p_document_date": document_date,
+                "p_source_reference": source_reference,
+                "p_external_ai_authorized": external_ai_authorized,
+            },
+        )
+        if isinstance(result, dict) and "document" in result:
+            return result
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Unexpected response while registering historical document.",
+        )
+
+    async def list_historical_documents(
+        self,
+        *,
+        company_id: UUID,
+        access_token: str,
+        search: str | None = None,
+        processing_status: str | None = None,
+        review_status: str | None = None,
+        is_active: bool | None = True,
+        page: int = 1,
+        page_size: int = 20,
+    ) -> tuple[list[dict[str, Any]], int]:
+        offset = max(0, (page - 1) * page_size)
+        params: dict[str, str] = {
+            "company_id": f"eq.{company_id}",
+            "select": (
+                "id,company_id,title,original_filename,safe_filename,file_extension,mime_type,"
+                "file_size_bytes,sha256_hash,document_date,source_reference,external_ai_authorized,"
+                "processing_status,extraction_status,review_status,indexing_status,page_count,"
+                "ocr_used,ocr_status,extraction_confidence,attempt_count,last_error_code,"
+                "last_error_message,reviewed_by,reviewed_at,review_notes,is_active,version,"
+                "created_at,updated_at"
+            ),
+            "order": "created_at.desc,id.desc",
+            "limit": str(page_size),
+            "offset": str(offset),
+        }
+        if is_active is not None:
+            params["is_active"] = f"eq.{'true' if is_active else 'false'}"
+        if processing_status:
+            params["processing_status"] = f"eq.{processing_status}"
+        if review_status:
+            params["review_status"] = f"eq.{review_status}"
+        if search:
+            sanitized = "".join(
+                ch for ch in search.strip() if ch not in {",", "(", ")", "*", "%", "\\", "\x00"}
+            ).strip()
+            if sanitized:
+                params["or"] = f"(title.ilike.*{sanitized}*,source_reference.ilike.*{sanitized}*,original_filename.ilike.*{sanitized}*)"
+
+        rows, headers = await self._request_with_headers(
+            "GET",
+            "/historical_documents",
+            access_token,
+            params=params,
+            extra_headers={"Prefer": "count=exact"},
+        )
+        items = rows if isinstance(rows, list) else []
+        total = len(items)
+        content_range = headers.get("content-range") or headers.get("Content-Range")
+        if content_range and "/" in content_range:
+            tail = content_range.rsplit("/", 1)[-1].strip()
+            if tail.isdigit():
+                total = int(tail)
+        return items, total
+
+    async def get_historical_document_row(
+        self,
+        *,
+        company_id: UUID,
+        document_id: UUID,
+        access_token: str,
+    ) -> dict[str, Any] | None:
+        rows = await self._request(
+            "GET",
+            "/historical_documents",
+            access_token,
+            params={
+                "company_id": f"eq.{company_id}",
+                "id": f"eq.{document_id}",
+                "select": "*",
+                "limit": "1",
+            },
+        )
+        return rows[0] if isinstance(rows, list) and rows else None
+
+    async def get_historical_document_detail(
+        self,
+        *,
+        company_id: UUID,
+        document_id: UUID,
+        access_token: str,
+    ) -> dict[str, Any] | None:
+        doc = await self.get_historical_document_row(
+            company_id=company_id,
+            document_id=document_id,
+            access_token=access_token,
+        )
+        if not doc:
+            return None
+
+        jobs = await self._request(
+            "GET",
+            "/historical_processing_jobs",
+            access_token,
+            params={
+                "company_id": f"eq.{company_id}",
+                "document_id": f"eq.{document_id}",
+                "select": "*",
+                "order": "created_at.desc",
+                "limit": "1",
+            },
+        )
+        extractions = await self._request(
+            "GET",
+            "/historical_quotation_extractions",
+            access_token,
+            params={
+                "company_id": f"eq.{company_id}",
+                "document_id": f"eq.{document_id}",
+                "select": "*",
+                "limit": "1",
+            },
+        )
+        items = await self._request(
+            "GET",
+            "/historical_quotation_items",
+            access_token,
+            params={
+                "company_id": f"eq.{company_id}",
+                "document_id": f"eq.{document_id}",
+                "select": "*",
+                "order": "line_index.asc",
+            },
+        )
+        _, chunk_headers = await self._request_with_headers(
+            "GET",
+            "/historical_document_chunks",
+            access_token,
+            params={
+                "company_id": f"eq.{company_id}",
+                "document_id": f"eq.{document_id}",
+                "select": "id",
+                "limit": "1",
+            },
+            extra_headers={"Prefer": "count=exact"},
+        )
+        chunk_count = 0
+        cr = chunk_headers.get("content-range") or chunk_headers.get("Content-Range")
+        if cr and "/" in cr and cr.rsplit("/", 1)[-1].strip().isdigit():
+            chunk_count = int(cr.rsplit("/", 1)[-1].strip())
+
+        return {
+            "document": doc,
+            "latest_job": jobs[0] if isinstance(jobs, list) and jobs else None,
+            "extraction": extractions[0] if isinstance(extractions, list) and extractions else None,
+            "items": items if isinstance(items, list) else [],
+            "chunk_count": chunk_count,
+        }
+
+    async def retry_historical_document_job_rpc(
+        self,
+        *,
+        company_id: UUID,
+        document_id: UUID,
+        stage: str,
+        external_ai_authorized: bool | None,
+        access_token: str,
+    ) -> dict[str, Any]:
+        result = await self._request(
+            "POST",
+            "/rpc/retry_historical_document_job",
+            access_token,
+            json_body={
+                "p_company_id": str(company_id),
+                "p_document_id": str(document_id),
+                "p_stage": stage,
+                "p_external_ai_authorized": external_ai_authorized,
+            },
+        )
+        return result if isinstance(result, dict) else {}
+
+    async def cancel_historical_document_job_rpc(
+        self,
+        *,
+        company_id: UUID,
+        document_id: UUID,
+        access_token: str,
+    ) -> dict[str, Any]:
+        result = await self._request(
+            "POST",
+            "/rpc/cancel_historical_document_job",
+            access_token,
+            json_body={
+                "p_company_id": str(company_id),
+                "p_document_id": str(document_id),
+            },
+        )
+        return result if isinstance(result, dict) else {}
+
+    async def save_historical_extraction_review_rpc(
+        self,
+        *,
+        company_id: UUID,
+        document_id: UUID,
+        expected_version: int,
+        metadata: dict[str, Any],
+        items: list[dict[str, Any]],
+        review_notes: str | None,
+        access_token: str,
+    ) -> dict[str, Any]:
+        result = await self._request(
+            "POST",
+            "/rpc/save_historical_extraction_review",
+            access_token,
+            json_body={
+                "p_company_id": str(company_id),
+                "p_document_id": str(document_id),
+                "p_expected_version": expected_version,
+                "p_metadata": metadata,
+                "p_items": items,
+                "p_review_notes": review_notes,
+            },
+        )
+        return result if isinstance(result, dict) else {}
+
+    async def approve_or_reject_historical_extraction_rpc(
+        self,
+        *,
+        company_id: UUID,
+        document_id: UUID,
+        decision: str,
+        expected_version: int,
+        review_notes: str | None,
+        access_token: str,
+    ) -> dict[str, Any]:
+        result = await self._request(
+            "POST",
+            "/rpc/approve_or_reject_historical_extraction",
+            access_token,
+            json_body={
+                "p_company_id": str(company_id),
+                "p_document_id": str(document_id),
+                "p_decision": decision,
+                "p_expected_version": expected_version,
+                "p_review_notes": review_notes,
+            },
+        )
+        return result if isinstance(result, dict) else {}
+
+    async def set_historical_document_active_state_rpc(
+        self,
+        *,
+        company_id: UUID,
+        document_id: UUID,
+        is_active: bool,
+        access_token: str,
+    ) -> dict[str, Any]:
+        result = await self._request(
+            "POST",
+            "/rpc/set_historical_document_active_state",
+            access_token,
+            json_body={
+                "p_company_id": str(company_id),
+                "p_document_id": str(document_id),
+                "p_is_active": is_active,
+            },
+        )
+        return result if isinstance(result, dict) else {}
+
+    async def delete_historical_document_rpc(
+        self,
+        *,
+        company_id: UUID,
+        document_id: UUID,
+        access_token: str,
+    ) -> dict[str, Any]:
+        result = await self._request(
+            "POST",
+            "/rpc/delete_historical_document",
+            access_token,
+            json_body={
+                "p_company_id": str(company_id),
+                "p_document_id": str(document_id),
+            },
+        )
+        return result if isinstance(result, dict) else {}
+
+    async def hybrid_search_historical_chunks_rpc(
+        self,
+        *,
+        company_id: UUID,
+        query_text: str,
+        exact_terms: list[str],
+        query_embedding_text: str | None,
+        embedding_config_version: str,
+        date_from: str | None,
+        date_to: str | None,
+        chunk_types: list[str] | None,
+        review_statuses: list[str] | None,
+        limit: int,
+        rrf_k: int,
+        access_token: str,
+    ) -> list[dict[str, Any]]:
+        result = await self._request(
+            "POST",
+            "/rpc/hybrid_search_historical_chunks",
+            access_token,
+            json_body={
+                "p_company_id": str(company_id),
+                "p_query_text": query_text,
+                "p_exact_terms": exact_terms,
+                "p_query_embedding_text": query_embedding_text,
+                "p_embedding_config_version": embedding_config_version,
+                "p_date_from": date_from,
+                "p_date_to": date_to,
+                "p_chunk_types": chunk_types,
+                "p_review_statuses": review_statuses,
+                "p_limit": limit,
+                "p_rrf_k": rrf_k,
+            },
+        )
+        return result if isinstance(result, list) else []
+
+    async def claim_historical_processing_job_rpc(
+        self,
+        *,
+        worker_id: str,
+        lease_seconds: int,
+        per_tenant_limit: int,
+        expires_at_epoch: int,
+        key_id: str,
+        attestation_hmac: str,
+        worker_token: str,
+    ) -> dict[str, Any] | None:
+        result = await self._request(
+            "POST",
+            "/rpc/claim_historical_processing_job",
+            worker_token,
+            json_body={
+                "p_worker_id": worker_id,
+                "p_lease_seconds": lease_seconds,
+                "p_per_tenant_limit": per_tenant_limit,
+                "p_expires_at_epoch": expires_at_epoch,
+                "p_key_id": key_id,
+                "p_attestation_hmac": attestation_hmac,
+            },
+        )
+        return result if isinstance(result, dict) and "job" in result else None
+
+    async def heartbeat_historical_processing_job_rpc(
+        self,
+        *,
+        job_id: UUID,
+        worker_id: str,
+        lease_seconds: int,
+        progress_pct: int,
+        progress_message: str,
+        expires_at_epoch: int,
+        key_id: str,
+        attestation_hmac: str,
+        worker_token: str,
+    ) -> dict[str, Any]:
+        result = await self._request(
+            "POST",
+            "/rpc/heartbeat_historical_processing_job",
+            worker_token,
+            json_body={
+                "p_job_id": str(job_id),
+                "p_worker_id": worker_id,
+                "p_lease_seconds": lease_seconds,
+                "p_progress_pct": progress_pct,
+                "p_progress_message": progress_message,
+                "p_expires_at_epoch": expires_at_epoch,
+                "p_key_id": key_id,
+                "p_attestation_hmac": attestation_hmac,
+            },
+        )
+        return result if isinstance(result, dict) else {}
+
+    async def persist_historical_extraction_result_rpc(
+        self,
+        *,
+        job_id: UUID,
+        worker_id: str,
+        page_count: int,
+        ocr_used: bool,
+        ocr_status: str,
+        extraction_confidence: float,
+        extraction: dict[str, Any],
+        items: list[dict[str, Any]],
+        expires_at_epoch: int,
+        key_id: str,
+        attestation_hmac: str,
+        worker_token: str,
+    ) -> dict[str, Any]:
+        result = await self._request(
+            "POST",
+            "/rpc/persist_historical_extraction_result",
+            worker_token,
+            json_body={
+                "p_job_id": str(job_id),
+                "p_worker_id": worker_id,
+                "p_page_count": page_count,
+                "p_ocr_used": ocr_used,
+                "p_ocr_status": ocr_status,
+                "p_extraction_confidence": extraction_confidence,
+                "p_extraction": extraction,
+                "p_items": items,
+                "p_expires_at_epoch": expires_at_epoch,
+                "p_key_id": key_id,
+                "p_attestation_hmac": attestation_hmac,
+            },
+        )
+        return result if isinstance(result, dict) else {}
+
+    async def persist_historical_chunks_and_embeddings_rpc(
+        self,
+        *,
+        job_id: UUID,
+        worker_id: str,
+        chunks: list[dict[str, Any]],
+        expires_at_epoch: int,
+        key_id: str,
+        attestation_hmac: str,
+        worker_token: str,
+    ) -> dict[str, Any]:
+        result = await self._request(
+            "POST",
+            "/rpc/persist_historical_chunks_and_embeddings",
+            worker_token,
+            json_body={
+                "p_job_id": str(job_id),
+                "p_worker_id": worker_id,
+                "p_chunks": chunks,
+                "p_expires_at_epoch": expires_at_epoch,
+                "p_key_id": key_id,
+                "p_attestation_hmac": attestation_hmac,
+            },
+        )
+        return result if isinstance(result, dict) else {}
+
+    async def fail_historical_processing_job_rpc(
+        self,
+        *,
+        job_id: UUID,
+        worker_id: str,
+        error_code: str,
+        error_message: str,
+        retryable: bool,
+        expires_at_epoch: int,
+        key_id: str,
+        attestation_hmac: str,
+        worker_token: str,
+    ) -> dict[str, Any]:
+        result = await self._request(
+            "POST",
+            "/rpc/fail_historical_processing_job",
+            worker_token,
+            json_body={
+                "p_job_id": str(job_id),
+                "p_worker_id": worker_id,
+                "p_error_code": error_code,
+                "p_error_message": error_message,
+                "p_retryable": retryable,
+                "p_expires_at_epoch": expires_at_epoch,
+                "p_key_id": key_id,
+                "p_attestation_hmac": attestation_hmac,
+            },
+        )
+        return result if isinstance(result, dict) else {}
+
+    async def worker_record_ai_usage_begin_rpc(
+        self,
+        *,
+        job_id: UUID,
+        request_id: UUID,
+        operation_type: str,
+        provider: str,
+        model: str,
+        reserved_tokens: int,
+        lease_seconds: int,
+        expires_at_epoch: int,
+        ai_key_id: str,
+        ai_hmac: str,
+        worker_key_id: str,
+        worker_hmac: str,
+        worker_token: str,
+    ) -> dict[str, Any]:
+        result = await self._request(
+            "POST",
+            "/rpc/worker_record_ai_usage_begin",
+            worker_token,
+            json_body={
+                "p_job_id": str(job_id),
+                "p_request_id": str(request_id),
+                "p_operation_type": operation_type,
+                "p_provider": provider,
+                "p_model": model,
+                "p_reserved_tokens": reserved_tokens,
+                "p_lease_seconds": lease_seconds,
+                "p_expires_at_epoch": expires_at_epoch,
+                "p_ai_key_id": ai_key_id,
+                "p_ai_attestation_hmac": ai_hmac,
+                "p_worker_key_id": worker_key_id,
+                "p_worker_attestation_hmac": worker_hmac,
+            },
+        )
+        return result if isinstance(result, dict) else {}
+
+    async def worker_record_ai_usage_complete_rpc(
+        self,
+        *,
+        job_id: UUID,
+        request_id: UUID,
+        status_value: str,
+        provider: str,
+        model: str,
+        input_tokens: int | None,
+        output_tokens: int | None,
+        total_tokens: int | None,
+        estimated_cost_usd: Any,
+        attempt_count: int,
+        usage_is_partial: bool,
+        duration_ms: int | None,
+        error_category: str | None,
+        expires_at_epoch: int,
+        ai_key_id: str,
+        ai_hmac: str,
+        worker_key_id: str,
+        worker_hmac: str,
+        worker_token: str,
+    ) -> dict[str, Any]:
+        result = await self._request(
+            "POST",
+            "/rpc/worker_record_ai_usage_complete",
+            worker_token,
+            json_body={
+                "p_job_id": str(job_id),
+                "p_request_id": str(request_id),
+                "p_status": status_value,
+                "p_provider": provider,
+                "p_model": model,
+                "p_input_tokens": input_tokens,
+                "p_output_tokens": output_tokens,
+                "p_total_tokens": total_tokens,
+                "p_estimated_cost_usd": (
+                    f"{estimated_cost_usd:.6f}" if estimated_cost_usd is not None else None
+                ),
+                "p_attempt_count": attempt_count,
+                "p_usage_is_partial": usage_is_partial,
+                "p_duration_ms": duration_ms,
+                "p_error_category": error_category,
+                "p_expires_at_epoch": expires_at_epoch,
+                "p_ai_key_id": ai_key_id,
+                "p_ai_attestation_hmac": ai_hmac,
+                "p_worker_key_id": worker_key_id,
+                "p_worker_attestation_hmac": worker_hmac,
             },
         )
         return result if isinstance(result, dict) else {}
@@ -2328,6 +3529,606 @@ class SupabaseRestClient:
                 "p_expires_at_epoch": expires_at_epoch,
                 "p_key_id": key_id,
                 "p_attestation_hmac": attestation_hmac,
+            },
+        )
+        return result if isinstance(result, dict) else {}
+
+    # =========================================================================
+    # Historical Document Intelligence (Milestone 4.2)
+    # =========================================================================
+    async def create_historical_document_with_job_rpc(
+        self,
+        *,
+        company_id: UUID,
+        document_id: UUID,
+        title: str,
+        original_filename: str,
+        safe_filename: str,
+        file_extension: str,
+        mime_type: str,
+        file_size_bytes: int,
+        sha256_hash: str,
+        storage_path: str,
+        document_date: str | None,
+        source_reference: str | None,
+        external_ai_authorized: bool,
+        access_token: str,
+    ) -> dict[str, Any]:
+        result = await self._request(
+            "POST",
+            "/rpc/create_historical_document_with_job",
+            access_token,
+            json_body={
+                "p_company_id": str(company_id),
+                "p_document_id": str(document_id),
+                "p_title": title,
+                "p_original_filename": original_filename,
+                "p_safe_filename": safe_filename,
+                "p_file_extension": file_extension,
+                "p_mime_type": mime_type,
+                "p_file_size_bytes": file_size_bytes,
+                "p_sha256_hash": sha256_hash,
+                "p_storage_path": storage_path,
+                "p_document_date": document_date,
+                "p_source_reference": source_reference,
+                "p_external_ai_authorized": external_ai_authorized,
+            },
+        )
+        if isinstance(result, dict) and "document" in result:
+            return result
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Unexpected response while registering historical document.",
+        )
+
+    async def list_historical_documents(
+        self,
+        *,
+        company_id: UUID,
+        access_token: str,
+        search: str | None = None,
+        processing_status: str | None = None,
+        review_status: str | None = None,
+        is_active: bool | None = True,
+        page: int = 1,
+        page_size: int = 20,
+    ) -> tuple[list[dict[str, Any]], int]:
+        offset = max(0, (page - 1) * page_size)
+        params: dict[str, str] = {
+            "company_id": f"eq.{company_id}",
+            "select": (
+                "id,company_id,title,original_filename,safe_filename,file_extension,mime_type,"
+                "file_size_bytes,sha256_hash,document_date,source_reference,external_ai_authorized,"
+                "processing_status,extraction_status,review_status,indexing_status,page_count,"
+                "ocr_used,ocr_status,extraction_confidence,attempt_count,last_error_code,"
+                "last_error_message,reviewed_by,reviewed_at,review_notes,is_active,version,"
+                "created_at,updated_at"
+            ),
+            "order": "created_at.desc,id.desc",
+            "limit": str(page_size),
+            "offset": str(offset),
+        }
+        if is_active is not None:
+            params["is_active"] = f"eq.{'true' if is_active else 'false'}"
+        if processing_status:
+            params["processing_status"] = f"eq.{processing_status}"
+        if review_status:
+            params["review_status"] = f"eq.{review_status}"
+        if search:
+            sanitized = "".join(
+                ch for ch in search.strip() if ch not in {",", "(", ")", "*", "%", "\\", "\x00"}
+            ).strip()
+            if sanitized:
+                params["or"] = f"(title.ilike.*{sanitized}*,source_reference.ilike.*{sanitized}*,original_filename.ilike.*{sanitized}*)"
+
+        rows, headers = await self._request_with_headers(
+            "GET",
+            "/historical_documents",
+            access_token,
+            params=params,
+            extra_headers={"Prefer": "count=exact"},
+        )
+        items = rows if isinstance(rows, list) else []
+        total = len(items)
+        content_range = headers.get("content-range") or headers.get("Content-Range")
+        if content_range and "/" in content_range:
+            tail = content_range.rsplit("/", 1)[-1].strip()
+            if tail.isdigit():
+                total = int(tail)
+        return items, total
+
+    async def get_historical_document_row(
+        self,
+        *,
+        company_id: UUID,
+        document_id: UUID,
+        access_token: str,
+    ) -> dict[str, Any] | None:
+        rows = await self._request(
+            "GET",
+            "/historical_documents",
+            access_token,
+            params={
+                "company_id": f"eq.{company_id}",
+                "id": f"eq.{document_id}",
+                "select": "*",
+                "limit": "1",
+            },
+        )
+        return rows[0] if isinstance(rows, list) and rows else None
+
+    async def get_historical_document_detail(
+        self,
+        *,
+        company_id: UUID,
+        document_id: UUID,
+        access_token: str,
+    ) -> dict[str, Any] | None:
+        doc = await self.get_historical_document_row(
+            company_id=company_id,
+            document_id=document_id,
+            access_token=access_token,
+        )
+        if not doc:
+            return None
+
+        jobs = await self._request(
+            "GET",
+            "/historical_processing_jobs",
+            access_token,
+            params={
+                "company_id": f"eq.{company_id}",
+                "document_id": f"eq.{document_id}",
+                "select": "*",
+                "order": "created_at.desc",
+                "limit": "1",
+            },
+        )
+        extractions = await self._request(
+            "GET",
+            "/historical_quotation_extractions",
+            access_token,
+            params={
+                "company_id": f"eq.{company_id}",
+                "document_id": f"eq.{document_id}",
+                "select": "*",
+                "limit": "1",
+            },
+        )
+        items = await self._request(
+            "GET",
+            "/historical_quotation_items",
+            access_token,
+            params={
+                "company_id": f"eq.{company_id}",
+                "document_id": f"eq.{document_id}",
+                "select": "*",
+                "order": "line_index.asc",
+            },
+        )
+        _, chunk_headers = await self._request_with_headers(
+            "GET",
+            "/historical_document_chunks",
+            access_token,
+            params={
+                "company_id": f"eq.{company_id}",
+                "document_id": f"eq.{document_id}",
+                "select": "id",
+                "limit": "1",
+            },
+            extra_headers={"Prefer": "count=exact"},
+        )
+        chunk_count = 0
+        cr = chunk_headers.get("content-range") or chunk_headers.get("Content-Range")
+        if cr and "/" in cr and cr.rsplit("/", 1)[-1].strip().isdigit():
+            chunk_count = int(cr.rsplit("/", 1)[-1].strip())
+
+        return {
+            "document": doc,
+            "latest_job": jobs[0] if isinstance(jobs, list) and jobs else None,
+            "extraction": extractions[0] if isinstance(extractions, list) and extractions else None,
+            "items": items if isinstance(items, list) else [],
+            "chunk_count": chunk_count,
+        }
+
+    async def retry_historical_document_job_rpc(
+        self,
+        *,
+        company_id: UUID,
+        document_id: UUID,
+        stage: str,
+        external_ai_authorized: bool | None,
+        access_token: str,
+    ) -> dict[str, Any]:
+        result = await self._request(
+            "POST",
+            "/rpc/retry_historical_document_job",
+            access_token,
+            json_body={
+                "p_company_id": str(company_id),
+                "p_document_id": str(document_id),
+                "p_stage": stage,
+                "p_external_ai_authorized": external_ai_authorized,
+            },
+        )
+        return result if isinstance(result, dict) else {}
+
+    async def cancel_historical_document_job_rpc(
+        self,
+        *,
+        company_id: UUID,
+        document_id: UUID,
+        access_token: str,
+    ) -> dict[str, Any]:
+        result = await self._request(
+            "POST",
+            "/rpc/cancel_historical_document_job",
+            access_token,
+            json_body={
+                "p_company_id": str(company_id),
+                "p_document_id": str(document_id),
+            },
+        )
+        return result if isinstance(result, dict) else {}
+
+    async def save_historical_extraction_review_rpc(
+        self,
+        *,
+        company_id: UUID,
+        document_id: UUID,
+        expected_version: int,
+        metadata: dict[str, Any],
+        items: list[dict[str, Any]],
+        review_notes: str | None,
+        access_token: str,
+    ) -> dict[str, Any]:
+        result = await self._request(
+            "POST",
+            "/rpc/save_historical_extraction_review",
+            access_token,
+            json_body={
+                "p_company_id": str(company_id),
+                "p_document_id": str(document_id),
+                "p_expected_version": expected_version,
+                "p_metadata": metadata,
+                "p_items": items,
+                "p_review_notes": review_notes,
+            },
+        )
+        return result if isinstance(result, dict) else {}
+
+    async def approve_or_reject_historical_extraction_rpc(
+        self,
+        *,
+        company_id: UUID,
+        document_id: UUID,
+        decision: str,
+        expected_version: int,
+        review_notes: str | None,
+        access_token: str,
+    ) -> dict[str, Any]:
+        result = await self._request(
+            "POST",
+            "/rpc/approve_or_reject_historical_extraction",
+            access_token,
+            json_body={
+                "p_company_id": str(company_id),
+                "p_document_id": str(document_id),
+                "p_decision": decision,
+                "p_expected_version": expected_version,
+                "p_review_notes": review_notes,
+            },
+        )
+        return result if isinstance(result, dict) else {}
+
+    async def set_historical_document_active_state_rpc(
+        self,
+        *,
+        company_id: UUID,
+        document_id: UUID,
+        is_active: bool,
+        access_token: str,
+    ) -> dict[str, Any]:
+        result = await self._request(
+            "POST",
+            "/rpc/set_historical_document_active_state",
+            access_token,
+            json_body={
+                "p_company_id": str(company_id),
+                "p_document_id": str(document_id),
+                "p_is_active": is_active,
+            },
+        )
+        return result if isinstance(result, dict) else {}
+
+    async def delete_historical_document_rpc(
+        self,
+        *,
+        company_id: UUID,
+        document_id: UUID,
+        access_token: str,
+    ) -> dict[str, Any]:
+        result = await self._request(
+            "POST",
+            "/rpc/delete_historical_document",
+            access_token,
+            json_body={
+                "p_company_id": str(company_id),
+                "p_document_id": str(document_id),
+            },
+        )
+        return result if isinstance(result, dict) else {}
+
+    async def hybrid_search_historical_chunks_rpc(
+        self,
+        *,
+        company_id: UUID,
+        query_text: str,
+        exact_terms: list[str],
+        query_embedding_text: str | None,
+        embedding_config_version: str,
+        date_from: str | None,
+        date_to: str | None,
+        chunk_types: list[str] | None,
+        review_statuses: list[str] | None,
+        limit: int,
+        rrf_k: int,
+        access_token: str,
+    ) -> list[dict[str, Any]]:
+        result = await self._request(
+            "POST",
+            "/rpc/hybrid_search_historical_chunks",
+            access_token,
+            json_body={
+                "p_company_id": str(company_id),
+                "p_query_text": query_text,
+                "p_exact_terms": exact_terms,
+                "p_query_embedding_text": query_embedding_text,
+                "p_embedding_config_version": embedding_config_version,
+                "p_date_from": date_from,
+                "p_date_to": date_to,
+                "p_chunk_types": chunk_types,
+                "p_review_statuses": review_statuses,
+                "p_limit": limit,
+                "p_rrf_k": rrf_k,
+            },
+        )
+        return result if isinstance(result, list) else []
+
+    async def claim_historical_processing_job_rpc(
+        self,
+        *,
+        worker_id: str,
+        lease_seconds: int,
+        per_tenant_limit: int,
+        expires_at_epoch: int,
+        key_id: str,
+        attestation_hmac: str,
+        worker_token: str,
+    ) -> dict[str, Any] | None:
+        result = await self._request(
+            "POST",
+            "/rpc/claim_historical_processing_job",
+            worker_token,
+            json_body={
+                "p_worker_id": worker_id,
+                "p_lease_seconds": lease_seconds,
+                "p_per_tenant_limit": per_tenant_limit,
+                "p_expires_at_epoch": expires_at_epoch,
+                "p_key_id": key_id,
+                "p_attestation_hmac": attestation_hmac,
+            },
+        )
+        return result if isinstance(result, dict) and "job" in result else None
+
+    async def heartbeat_historical_processing_job_rpc(
+        self,
+        *,
+        job_id: UUID,
+        worker_id: str,
+        lease_seconds: int,
+        progress_pct: int,
+        progress_message: str,
+        expires_at_epoch: int,
+        key_id: str,
+        attestation_hmac: str,
+        worker_token: str,
+    ) -> dict[str, Any]:
+        result = await self._request(
+            "POST",
+            "/rpc/heartbeat_historical_processing_job",
+            worker_token,
+            json_body={
+                "p_job_id": str(job_id),
+                "p_worker_id": worker_id,
+                "p_lease_seconds": lease_seconds,
+                "p_progress_pct": progress_pct,
+                "p_progress_message": progress_message,
+                "p_expires_at_epoch": expires_at_epoch,
+                "p_key_id": key_id,
+                "p_attestation_hmac": attestation_hmac,
+            },
+        )
+        return result if isinstance(result, dict) else {}
+
+    async def persist_historical_extraction_result_rpc(
+        self,
+        *,
+        job_id: UUID,
+        worker_id: str,
+        page_count: int,
+        ocr_used: bool,
+        ocr_status: str,
+        extraction_confidence: float,
+        extraction: dict[str, Any],
+        items: list[dict[str, Any]],
+        expires_at_epoch: int,
+        key_id: str,
+        attestation_hmac: str,
+        worker_token: str,
+    ) -> dict[str, Any]:
+        result = await self._request(
+            "POST",
+            "/rpc/persist_historical_extraction_result",
+            worker_token,
+            json_body={
+                "p_job_id": str(job_id),
+                "p_worker_id": worker_id,
+                "p_page_count": page_count,
+                "p_ocr_used": ocr_used,
+                "p_ocr_status": ocr_status,
+                "p_extraction_confidence": extraction_confidence,
+                "p_extraction": extraction,
+                "p_items": items,
+                "p_expires_at_epoch": expires_at_epoch,
+                "p_key_id": key_id,
+                "p_attestation_hmac": attestation_hmac,
+            },
+        )
+        return result if isinstance(result, dict) else {}
+
+    async def persist_historical_chunks_and_embeddings_rpc(
+        self,
+        *,
+        job_id: UUID,
+        worker_id: str,
+        chunks: list[dict[str, Any]],
+        expires_at_epoch: int,
+        key_id: str,
+        attestation_hmac: str,
+        worker_token: str,
+    ) -> dict[str, Any]:
+        result = await self._request(
+            "POST",
+            "/rpc/persist_historical_chunks_and_embeddings",
+            worker_token,
+            json_body={
+                "p_job_id": str(job_id),
+                "p_worker_id": worker_id,
+                "p_chunks": chunks,
+                "p_expires_at_epoch": expires_at_epoch,
+                "p_key_id": key_id,
+                "p_attestation_hmac": attestation_hmac,
+            },
+        )
+        return result if isinstance(result, dict) else {}
+
+    async def fail_historical_processing_job_rpc(
+        self,
+        *,
+        job_id: UUID,
+        worker_id: str,
+        error_code: str,
+        error_message: str,
+        retryable: bool,
+        expires_at_epoch: int,
+        key_id: str,
+        attestation_hmac: str,
+        worker_token: str,
+    ) -> dict[str, Any]:
+        result = await self._request(
+            "POST",
+            "/rpc/fail_historical_processing_job",
+            worker_token,
+            json_body={
+                "p_job_id": str(job_id),
+                "p_worker_id": worker_id,
+                "p_error_code": error_code,
+                "p_error_message": error_message,
+                "p_retryable": retryable,
+                "p_expires_at_epoch": expires_at_epoch,
+                "p_key_id": key_id,
+                "p_attestation_hmac": attestation_hmac,
+            },
+        )
+        return result if isinstance(result, dict) else {}
+
+    async def worker_record_ai_usage_begin_rpc(
+        self,
+        *,
+        job_id: UUID,
+        request_id: UUID,
+        operation_type: str,
+        provider: str,
+        model: str,
+        reserved_tokens: int,
+        lease_seconds: int,
+        expires_at_epoch: int,
+        ai_key_id: str,
+        ai_hmac: str,
+        worker_key_id: str,
+        worker_hmac: str,
+        worker_token: str,
+    ) -> dict[str, Any]:
+        result = await self._request(
+            "POST",
+            "/rpc/worker_record_ai_usage_begin",
+            worker_token,
+            json_body={
+                "p_job_id": str(job_id),
+                "p_request_id": str(request_id),
+                "p_operation_type": operation_type,
+                "p_provider": provider,
+                "p_model": model,
+                "p_reserved_tokens": reserved_tokens,
+                "p_lease_seconds": lease_seconds,
+                "p_expires_at_epoch": expires_at_epoch,
+                "p_ai_key_id": ai_key_id,
+                "p_ai_attestation_hmac": ai_hmac,
+                "p_worker_key_id": worker_key_id,
+                "p_worker_attestation_hmac": worker_hmac,
+            },
+        )
+        return result if isinstance(result, dict) else {}
+
+    async def worker_record_ai_usage_complete_rpc(
+        self,
+        *,
+        job_id: UUID,
+        request_id: UUID,
+        status_value: str,
+        provider: str,
+        model: str,
+        input_tokens: int | None,
+        output_tokens: int | None,
+        total_tokens: int | None,
+        estimated_cost_usd: Any,
+        attempt_count: int,
+        usage_is_partial: bool,
+        duration_ms: int | None,
+        error_category: str | None,
+        expires_at_epoch: int,
+        ai_key_id: str,
+        ai_hmac: str,
+        worker_key_id: str,
+        worker_hmac: str,
+        worker_token: str,
+    ) -> dict[str, Any]:
+        result = await self._request(
+            "POST",
+            "/rpc/worker_record_ai_usage_complete",
+            worker_token,
+            json_body={
+                "p_job_id": str(job_id),
+                "p_request_id": str(request_id),
+                "p_status": status_value,
+                "p_provider": provider,
+                "p_model": model,
+                "p_input_tokens": input_tokens,
+                "p_output_tokens": output_tokens,
+                "p_total_tokens": total_tokens,
+                "p_estimated_cost_usd": (
+                    f"{estimated_cost_usd:.6f}" if estimated_cost_usd is not None else None
+                ),
+                "p_attempt_count": attempt_count,
+                "p_usage_is_partial": usage_is_partial,
+                "p_duration_ms": duration_ms,
+                "p_error_category": error_category,
+                "p_expires_at_epoch": expires_at_epoch,
+                "p_ai_key_id": ai_key_id,
+                "p_ai_attestation_hmac": ai_hmac,
+                "p_worker_key_id": worker_key_id,
+                "p_worker_attestation_hmac": worker_hmac,
             },
         )
         return result if isinstance(result, dict) else {}

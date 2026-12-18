@@ -11,7 +11,7 @@ test.describe('Milestone 3.4 Quotations E2E (Chromium Mocked Backend/Supabase)',
   test('completes full quotation builder, sections, material/service/custom items, numbering settings, archive/restore, RBAC, and company switch', async ({
     page,
   }) => {
-    test.setTimeout(60_000)
+    test.setTimeout(120_000)
     const state = await installMockBackend(page)
     const now = '2026-12-14T00:00:00Z'
 

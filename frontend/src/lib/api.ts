@@ -12,6 +12,14 @@ import type {
   CompanyAISettingsUpdatePayload,
 } from '@/types/ai'
 import type {
+  HistoricalBulkUploadResponse,
+  HistoricalDocumentDetailResponse,
+  HistoricalDocumentListResponse,
+  HistoricalDocumentSummary,
+  HistoricalSaveReviewPayload,
+  HistoricalSearchResponse,
+} from '@/types/historical'
+import type {
   CustomerCreatePayload,
   CustomerListParams,
   CustomerListResponse,
@@ -118,7 +126,7 @@ async function extractErrorMessage(
 async function requestJson<T>(
   path: string,
   options: {
-    method: 'GET' | 'POST' | 'PUT' | 'PATCH'
+    method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
     accessToken: string
     companyId?: string
     body?: unknown
@@ -1645,4 +1653,273 @@ export async function runAiSmokeTest(
     fallbackError: 'AI connectivity check failed',
     signal,
   })
+}
+
+export async function fetchHistoricalDocuments(
+  accessToken: string,
+  companyId: string,
+  params: {
+    search?: string
+    processing_status?: string
+    review_status?: string
+    status?: 'active' | 'archived' | 'all'
+    page?: number
+    page_size?: number
+  } = {},
+  signal?: AbortSignal,
+): Promise<HistoricalDocumentListResponse> {
+  const qs = new URLSearchParams()
+  if (params.search?.trim()) qs.set('search', params.search.trim())
+  if (params.processing_status) qs.set('processing_status', params.processing_status)
+  if (params.review_status) qs.set('review_status', params.review_status)
+  if (params.status) qs.set('status', params.status)
+  qs.set('page', String(params.page ?? 1))
+  qs.set('page_size', String(params.page_size ?? 20))
+  return requestJson<HistoricalDocumentListResponse>(
+    `/api/v1/historical-documents?${qs.toString()}`,
+    {
+      method: 'GET',
+      accessToken,
+      companyId,
+      fallbackError: 'Failed to load historical documents',
+      signal,
+    },
+  )
+}
+
+export function uploadHistoricalDocumentsBulk(
+  accessToken: string,
+  companyId: string,
+  files: File[],
+  externalAiAuthorized: boolean,
+  onProgress?: (percent: number) => void,
+): Promise<HistoricalBulkUploadResponse> {
+  return new Promise((resolve, reject) => {
+    const formData = new FormData()
+    for (const file of files) {
+      formData.append('files', file)
+    }
+    formData.append('external_ai_authorized', externalAiAuthorized ? 'true' : 'false')
+
+    const xhr = new XMLHttpRequest()
+    xhr.open('POST', `${getApiBaseUrl()}/api/v1/historical-documents/bulk`)
+    xhr.setRequestHeader('Authorization', `Bearer ${accessToken}`)
+    xhr.setRequestHeader('X-Company-ID', companyId)
+    xhr.upload.onprogress = (ev) => {
+      if (ev.lengthComputable && ev.total > 0 && onProgress) {
+        onProgress(Math.min(100, Math.round((ev.loaded / ev.total) * 100)))
+      }
+    }
+    xhr.onload = () => {
+      try {
+        const data = xhr.responseText ? JSON.parse(xhr.responseText) : {}
+        if (xhr.status >= 200 && xhr.status < 300) {
+          resolve(data as HistoricalBulkUploadResponse)
+        } else {
+          reject(new Error(typeof data.detail === 'string' ? data.detail : 'Bulk upload failed.'))
+        }
+      } catch {
+        reject(new Error('Invalid server response during bulk upload.'))
+      }
+    }
+    xhr.onerror = () => reject(new Error('Network error during historical upload.'))
+    xhr.send(formData)
+  })
+}
+
+export async function fetchHistoricalDocumentDetail(
+  accessToken: string,
+  companyId: string,
+  documentId: string,
+  signal?: AbortSignal,
+): Promise<HistoricalDocumentDetailResponse> {
+  return requestJson<HistoricalDocumentDetailResponse>(
+    `/api/v1/historical-documents/${documentId}`,
+    {
+      method: 'GET',
+      accessToken,
+      companyId,
+      fallbackError: 'Failed to load historical document details',
+      signal,
+    },
+  )
+}
+
+export async function downloadHistoricalDocumentBlob(
+  accessToken: string,
+  companyId: string,
+  documentId: string,
+  signal?: AbortSignal,
+): Promise<Blob> {
+  const res = await fetch(
+    `${getApiBaseUrl()}/api/v1/historical-documents/${documentId}/file`,
+    {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'X-Company-ID': companyId,
+      },
+      signal,
+    },
+  )
+  if (!res.ok) {
+    let detail = 'Unable to load original historical document.'
+    try {
+      const errBody = await res.json()
+      if (typeof errBody.detail === 'string') detail = errBody.detail
+    } catch {
+      // ignore non-JSON body
+    }
+    throw new Error(detail)
+  }
+  return res.blob()
+}
+
+export async function retryHistoricalDocument(
+  accessToken: string,
+  companyId: string,
+  documentId: string,
+  stage: 'full_pipeline' | 'extraction_only' | 'indexing_only' = 'full_pipeline',
+  externalAiAuthorized?: boolean,
+): Promise<unknown> {
+  return requestJson(`/api/v1/historical-documents/${documentId}/retry`, {
+    method: 'POST',
+    accessToken,
+    companyId,
+    body: {
+      stage,
+      ...(typeof externalAiAuthorized === 'boolean'
+        ? { external_ai_authorized: externalAiAuthorized }
+        : {}),
+    },
+    fallbackError: 'Failed to retry historical document processing',
+  })
+}
+
+export async function cancelHistoricalDocument(
+  accessToken: string,
+  companyId: string,
+  documentId: string,
+): Promise<unknown> {
+  return requestJson(`/api/v1/historical-documents/${documentId}/cancel`, {
+    method: 'POST',
+    accessToken,
+    companyId,
+    fallbackError: 'Failed to cancel historical processing job',
+  })
+}
+
+export async function saveHistoricalExtractionReview(
+  accessToken: string,
+  companyId: string,
+  documentId: string,
+  payload: HistoricalSaveReviewPayload,
+): Promise<HistoricalDocumentSummary> {
+  return requestJson<HistoricalDocumentSummary>(
+    `/api/v1/historical-documents/${documentId}/review`,
+    {
+      method: 'PUT',
+      accessToken,
+      companyId,
+      body: payload,
+      fallbackError: 'Failed to save extraction corrections',
+    },
+  )
+}
+
+export async function decideHistoricalExtractionReview(
+  accessToken: string,
+  companyId: string,
+  documentId: string,
+  payload: {
+    decision: 'approved' | 'rejected'
+    expected_version: number
+    review_notes?: string | null
+  },
+): Promise<HistoricalDocumentSummary> {
+  return requestJson<HistoricalDocumentSummary>(
+    `/api/v1/historical-documents/${documentId}/decision`,
+    {
+      method: 'POST',
+      accessToken,
+      companyId,
+      body: payload,
+      fallbackError: 'Failed to update document review decision',
+    },
+  )
+}
+
+export async function archiveHistoricalDocument(
+  accessToken: string,
+  companyId: string,
+  documentId: string,
+): Promise<HistoricalDocumentSummary> {
+  return requestJson<HistoricalDocumentSummary>(
+    `/api/v1/historical-documents/${documentId}/archive`,
+    {
+      method: 'POST',
+      accessToken,
+      companyId,
+      fallbackError: 'Failed to archive historical document',
+    },
+  )
+}
+
+export async function restoreHistoricalDocument(
+  accessToken: string,
+  companyId: string,
+  documentId: string,
+): Promise<HistoricalDocumentSummary> {
+  return requestJson<HistoricalDocumentSummary>(
+    `/api/v1/historical-documents/${documentId}/restore`,
+    {
+      method: 'POST',
+      accessToken,
+      companyId,
+      fallbackError: 'Failed to restore historical document',
+    },
+  )
+}
+
+export async function deleteHistoricalDocumentPermanently(
+  accessToken: string,
+  companyId: string,
+  documentId: string,
+): Promise<{ deleted_id: string; storage_cleaned: boolean }> {
+  return requestJson<{ deleted_id: string; storage_cleaned: boolean }>(
+    `/api/v1/historical-documents/${documentId}?confirm=true`,
+    {
+      method: 'DELETE',
+      accessToken,
+      companyId,
+      fallbackError: 'Failed to permanently delete historical document',
+    },
+  )
+}
+
+export async function searchHistoricalKnowledgeBase(
+  accessToken: string,
+  companyId: string,
+  payload: {
+    query: string
+    use_semantic?: boolean
+    date_from?: string | null
+    date_to?: string | null
+    chunk_types?: string[] | null
+    review_statuses?: string[] | null
+    limit?: number
+  },
+  signal?: AbortSignal,
+): Promise<HistoricalSearchResponse> {
+  return requestJson<HistoricalSearchResponse>(
+    '/api/v1/historical-documents/search',
+    {
+      method: 'POST',
+      accessToken,
+      companyId,
+      body: payload,
+      fallbackError: 'Historical knowledge base search failed',
+      signal,
+    },
+  )
 }

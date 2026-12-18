@@ -27,6 +27,11 @@ const NAV_ITEMS: NavItem[] = [
     shortLabel: 'L',
   },
   {
+    to: '/knowledge-base',
+    label: 'Knowledge Base',
+    shortLabel: 'K',
+  },
+  {
     to: '/settings/document-templates',
     label: 'Document Templates',
     shortLabel: 'T',

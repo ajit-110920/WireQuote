@@ -2,6 +2,7 @@
 
 from pathlib import Path
 import re
+from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 MIGRATIONS_DIR = REPO_ROOT / "supabase" / "migrations"
@@ -21,6 +22,22 @@ VERIFICATION_3_6_FILE = REPO_ROOT / "supabase" / "verification" / "verify_milest
 AUDIT_0014_FILE = REPO_ROOT / "supabase" / "verification" / "audit_quotations_constraints_pre_0014.sql"
 VERIFICATION_0014_FILE = REPO_ROOT / "supabase" / "verification" / "verify_0014_quotation_lifecycle_constraint_fix.sql"
 VERIFICATION_4_1_FILE = REPO_ROOT / "supabase" / "verification" / "verify_milestone_4_1.sql"
+VERIFICATION_4_2_FILE = REPO_ROOT / "supabase" / "verification" / "verify_milestone_4_2.sql"
+VERIFICATION_0017_FILE = (
+    REPO_ROOT / "supabase" / "verification" / "verify_0017_historical_worker_ai_usage_completion_fix.sql"
+)
+VERIFICATION_0018_FILE = (
+    REPO_ROOT / "supabase" / "verification" / "verify_0018_historical_hybrid_search_runtime_fix.sql"
+)
+VERIFICATION_0019_FILE = (
+    REPO_ROOT / "supabase" / "verification" / "verify_0019_historical_worker_security_hardening.sql"
+)
+VERIFICATION_0020_FILE = (
+    REPO_ROOT / "supabase" / "verification" / "verify_0020_historical_chunk_item_fk_set_null_fix.sql"
+)
+VERIFICATION_0021_FILE = (
+    REPO_ROOT / "supabase" / "verification" / "verify_0021_historical_review_chunk_invalidation.sql"
+)
 
 
 def test_migration_files_exist_in_order() -> None:
@@ -40,6 +57,12 @@ def test_migration_files_exist_in_order() -> None:
         "0013_quotation_immutable_snapshots.sql",
         "0014_quotation_lifecycle_constraint_fix.sql",
         "0015_ai_infrastructure.sql",
+        "0016_historical_document_intelligence.sql",
+        "0017_historical_worker_ai_usage_completion_fix.sql",
+        "0018_historical_hybrid_search_runtime_fix.sql",
+        "0019_historical_worker_security_hardening.sql",
+        "0020_historical_chunk_item_fk_set_null_fix.sql",
+        "0021_historical_review_chunk_invalidation.sql",
     ]
     for filename in expected:
         assert (MIGRATIONS_DIR / filename).is_file(), f"Missing {filename}"
@@ -59,6 +82,11 @@ def test_migration_files_exist_in_order() -> None:
     assert AUDIT_0014_FILE.is_file()
     assert VERIFICATION_0014_FILE.is_file()
     assert VERIFICATION_4_1_FILE.is_file()
+    assert VERIFICATION_4_2_FILE.is_file()
+    assert VERIFICATION_0017_FILE.is_file()
+    assert VERIFICATION_0018_FILE.is_file()
+    assert VERIFICATION_0019_FILE.is_file()
+    assert VERIFICATION_0020_FILE.is_file()
 
 
 def test_all_public_tables_have_rls_enabled_and_explicit_grants() -> None:
@@ -388,6 +416,322 @@ def test_0015_ai_infrastructure_rls_attestation_and_verification() -> None:
     assert "Verify 4.1 Tenant A" in verify_4_1_sql
     assert "pg_catalog.strpos(" in m0015_sql
     assert "pg_catalog.position" not in m0015_sql
+
+
+def test_0016_historical_document_intelligence_and_verification() -> None:
+    m0016_sql = (MIGRATIONS_DIR / "0016_historical_document_intelligence.sql").read_text(encoding="utf-8")
+    verify_4_2_sql = VERIFICATION_4_2_FILE.read_text(encoding="utf-8")
+
+    for table in (
+        "historical_documents",
+        "historical_quotation_extractions",
+        "historical_quotation_items",
+        "historical_processing_jobs",
+        "historical_document_chunks",
+        "historical_chunk_embeddings",
+    ):
+        assert f"ALTER TABLE public.{table} ENABLE ROW LEVEL SECURITY;" in m0016_sql
+        assert f"REVOKE ALL ON TABLE public.{table} FROM PUBLIC, anon, authenticated;" in m0016_sql
+        assert f"GRANT SELECT ON TABLE public.{table} TO authenticated;" in m0016_sql
+
+    assert "CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA extensions;" in m0016_sql
+    assert "extensions.vector(1536)" in m0016_sql
+    assert "USING hnsw (embedding extensions.vector_cosine_ops)" in m0016_sql
+    assert "private.worker_attestation_secrets" in m0016_sql
+    assert "ALTER TABLE private.worker_attestation_secrets ENABLE ROW LEVEL SECURITY;" in m0016_sql
+    assert "FOR UPDATE OF j SKIP LOCKED" in m0016_sql
+    assert "'historical-documents'" in m0016_sql
+    assert "ROLLBACK;" in verify_4_2_sql
+    assert "claim_historical_processing_job" in verify_4_2_sql
+    assert "hybrid_search_historical_chunks" in verify_4_2_sql
+
+
+def test_0017_worker_ai_usage_completion_fix_and_verification() -> None:
+    m0016_sql = (MIGRATIONS_DIR / "0016_historical_document_intelligence.sql").read_text(encoding="utf-8")
+    m0017_sql = (MIGRATIONS_DIR / "0017_historical_worker_ai_usage_completion_fix.sql").read_text(
+        encoding="utf-8"
+    )
+    verify_0017_sql = VERIFICATION_0017_FILE.read_text(encoding="utf-8")
+
+    # Preserve exact 18-parameter signature & return type from 0016
+    sig_re = re.compile(
+        r"CREATE OR REPLACE FUNCTION public\.worker_record_ai_usage_complete\((.*?)\)\s+RETURNS\s+public\.ai_usage_logs",
+        re.DOTALL,
+    )
+    sig_0016 = sig_re.search(m0016_sql)
+    sig_0017 = sig_re.search(m0017_sql)
+    assert sig_0016 is not None and sig_0017 is not None
+    assert re.sub(r"\s+", " ", sig_0016.group(1).strip()) == re.sub(
+        r"\s+", " ", sig_0017.group(1).strip()
+    )
+
+    fn_body = m0017_sql[sig_0017.end() :]
+    assert "lease_expires_at = NULL" not in fn_body
+    assert "SET search_path = ''" in m0017_sql
+    assert "SECURITY DEFINER" in m0017_sql
+    assert "j.status = 'processing'" in m0017_sql
+    assert "j.lease_expires_at > pg_catalog.now()" in m0017_sql
+    assert "private._verify_worker_attestation_hmac" in m0017_sql
+    assert "private._verify_ai_usage_attestation_hmac" in m0017_sql
+    assert "FOR UPDATE" in m0017_sql
+    assert "P0002" in m0017_sql
+    assert "40001" in m0017_sql
+    assert "22023" in m0017_sql
+    assert "42501" in m0017_sql
+    assert "REVOKE ALL ON FUNCTION public.worker_record_ai_usage_complete" in m0017_sql
+    assert "GRANT EXECUTE ON FUNCTION public.worker_record_ai_usage_complete" in m0017_sql
+
+    assert "ROLLBACK;" in verify_0017_sql
+    assert "worker_record_ai_usage_complete" in verify_0017_sql
+    assert "record_ai_usage_complete" in verify_0017_sql
+    assert "Verify 0017 Tenant A" in verify_0017_sql
+
+
+def test_ai_usage_logs_updates_never_assign_null_to_not_null_columns() -> None:
+    """Use libpg_query (pglast) to detect UPDATE ... SET <not_null_col> = NULL on ai_usage_logs."""
+    import pglast
+    from pglast import ast
+    from pglast.enums import ConstrType
+
+    m0015_sql = (MIGRATIONS_DIR / "0015_ai_infrastructure.sql").read_text(encoding="utf-8")
+    tree_0015 = pglast.parse_sql(m0015_sql)
+    not_null_cols: set[str] = set()
+    for raw_stmt in tree_0015:
+        stmt = raw_stmt.stmt
+        if isinstance(stmt, ast.CreateStmt) and stmt.relation and stmt.relation.relname == "ai_usage_logs":
+            for elt in stmt.tableElts or ():
+                if isinstance(elt, ast.ColumnDef):
+                    has_not_null = any(
+                        isinstance(c, ast.Constraint) and c.contype == ConstrType.CONSTR_NOTNULL
+                        for c in (elt.constraints or ())
+                    )
+                    if has_not_null and elt.colname:
+                        not_null_cols.add(elt.colname.lower())
+    assert "lease_expires_at" in not_null_cols
+
+    def _collect_null_updates(sql_text: str) -> dict[str, list[tuple[str, str]]]:
+        """Parse PL/pgSQL functions via libpg_query and record any ai_usage_logs NULL SET targets."""
+        parsed_funcs = pglast.parse_plpgsql(sql_text)
+        # Map function name -> list of (table, col) where UPDATE sets col = NULL
+        fn_headers = re.findall(
+            r"CREATE OR REPLACE FUNCTION\s+([a-zA-Z0-9_.]+)\s*\(",
+            sql_text,
+        )
+        violations_by_fn: dict[str, list[tuple[str, str]]] = {}
+
+        def _walk_plpgsql(node: Any, out_sqls: list[str]) -> None:
+            if isinstance(node, dict):
+                if "PLpgSQL_expr" in node and isinstance(node["PLpgSQL_expr"], dict):
+                    q = node["PLpgSQL_expr"].get("query")
+                    if isinstance(q, str):
+                        out_sqls.append(q)
+                for v in node.values():
+                    _walk_plpgsql(v, out_sqls)
+            elif isinstance(node, list):
+                for item in node:
+                    _walk_plpgsql(item, out_sqls)
+
+        for idx, fn_ast in enumerate(parsed_funcs):
+            fn_name = fn_headers[idx] if idx < len(fn_headers) else f"fn_{idx}"
+            expr_sqls: list[str] = []
+            _walk_plpgsql(fn_ast, expr_sqls)
+            fn_violations: list[tuple[str, str]] = []
+            for expr in expr_sqls:
+                if "update " not in expr.lower() or "ai_usage_logs" not in expr.lower():
+                    continue
+                for raw in pglast.parse_sql(expr):
+                    u = raw.stmt
+                    if isinstance(u, ast.UpdateStmt) and u.relation and u.relation.relname == "ai_usage_logs":
+                        for target in u.targetList or ():
+                            if (
+                                isinstance(target, ast.ResTarget)
+                                and target.name
+                                and isinstance(target.val, ast.A_Const)
+                                and bool(getattr(target.val, "isnull", False))
+                            ):
+                                fn_violations.append(("ai_usage_logs", target.name.lower()))
+            violations_by_fn[fn_name] = fn_violations
+        return violations_by_fn
+
+    active_violations: dict[str, list[tuple[str, str]]] = {}
+    for mig in ("0015_ai_infrastructure.sql", "0016_historical_document_intelligence.sql", "0017_historical_worker_ai_usage_completion_fix.sql"):
+        sql_text = (MIGRATIONS_DIR / mig).read_text(encoding="utf-8")
+        per_fn = _collect_null_updates(sql_text)
+        if mig == "0016_historical_document_intelligence.sql":
+            assert ("ai_usage_logs", "lease_expires_at") in per_fn.get(
+                "public.worker_record_ai_usage_complete", []
+            )
+        active_violations.update(per_fn)
+
+    for fn_name, pairs in active_violations.items():
+        for _tbl, col in pairs:
+            assert col not in not_null_cols, (
+                f"{fn_name} assigns NULL to NOT NULL column ai_usage_logs.{col}"
+            )
+
+
+def test_0018_hybrid_search_runtime_fix_and_sql_audit() -> None:
+    """Validate 0018 signature preservation, libpg_query ORDER BY column resolution, and verification SQL."""
+    import pglast
+    from pglast import ast
+    from pglast.enums import SortByNulls
+
+    m0016_sql = (MIGRATIONS_DIR / "0016_historical_document_intelligence.sql").read_text(encoding="utf-8")
+    m0018_sql = (MIGRATIONS_DIR / "0018_historical_hybrid_search_runtime_fix.sql").read_text(encoding="utf-8")
+    verify_0018_sql = VERIFICATION_0018_FILE.read_text(encoding="utf-8")
+
+    # Preserve exact 11-parameter signature and jsonb return type from 0016
+    sig_re = re.compile(
+        r"CREATE OR REPLACE FUNCTION public\.hybrid_search_historical_chunks\((.*?)\)\s+RETURNS\s+jsonb",
+        re.DOTALL,
+    )
+    sig_0016 = sig_re.search(m0016_sql)
+    sig_0018 = sig_re.search(m0018_sql)
+    assert sig_0016 is not None and sig_0018 is not None
+    assert re.sub(r"\s+", " ", sig_0016.group(1).strip()) == re.sub(
+        r"\s+", " ", sig_0018.group(1).strip()
+    )
+
+    def _collect_sort_columns(sql_text: str) -> tuple[list[tuple[str, SortByNulls | None]], list[str]]:
+        fn_headers = re.findall(r"CREATE OR REPLACE FUNCTION\s+([a-zA-Z0-9_.]+)\s*\(", sql_text)
+        parsed_funcs = pglast.parse_plpgsql(sql_text)
+        hs_idx = fn_headers.index("public.hybrid_search_historical_chunks")
+        hs_ast = parsed_funcs[hs_idx]
+
+        exprs: list[str] = []
+
+        def _walk_plpgsql(node: Any) -> None:
+            if isinstance(node, dict):
+                if "PLpgSQL_expr" in node and isinstance(node["PLpgSQL_expr"], dict):
+                    q = node["PLpgSQL_expr"].get("query")
+                    if isinstance(q, str):
+                        exprs.append(q)
+                for v in node.values():
+                    _walk_plpgsql(v)
+            elif isinstance(node, list):
+                for item in node:
+                    _walk_plpgsql(item)
+
+        _walk_plpgsql(hs_ast)
+        sort_cols: list[tuple[str, Any]] = []
+        cte_and_output_cols: set[str] = set()
+
+        def _walk_ast(node: Any) -> None:
+            if isinstance(node, ast.ResTarget) and node.name:
+                cte_and_output_cols.add(node.name.lower())
+            if isinstance(node, ast.SortBy):
+                if isinstance(node.node, ast.ColumnRef) and node.node.fields:
+                    last = node.node.fields[-1]
+                    if hasattr(last, "sval") and last.sval:
+                        sort_cols.append((last.sval.lower(), node.sortby_nulls))
+            if isinstance(node, ast.Node):
+                for attr in node:
+                    val = getattr(node, attr, None)
+                    if isinstance(val, (ast.Node, tuple, list)):
+                        _walk_ast(val)
+            elif isinstance(node, (tuple, list)):
+                for item in node:
+                    _walk_ast(item)
+
+        for expr in exprs:
+            if "eligible" not in expr.lower():
+                continue
+            for raw in pglast.parse_sql(expr):
+                _walk_ast(raw.stmt)
+
+        return sort_cols, sorted(cte_and_output_cols)
+
+    sort_0016, _cols_0016 = _collect_sort_columns(m0016_sql)
+    sort_0018, cols_0018 = _collect_sort_columns(m0018_sql)
+
+    # Confirm AST check catches the broken `vector_similarity` ORDER BY references in 0016
+    assert any(col == "vector_similarity" for col, _nulls in sort_0016)
+    # Confirm 0018 fixes all ORDER BY identifiers to valid `vec_similarity` / CTE columns
+    assert all(col != "vector_similarity" for col, _nulls in sort_0018)
+    valid_sort_names = set(cols_0018) | {"chunk_id", "fts_score", "exact_score", "vec_similarity", "rrf_score"}
+    for col, nulls in sort_0018:
+        assert col in valid_sort_names, f"Unresolved SortBy column '{col}' in 0018 hybrid search"
+        if col == "vec_similarity":
+            assert nulls == SortByNulls.SORTBY_NULLS_LAST
+
+    assert "'vector_similarity', s.vec_similarity" in m0018_sql
+    assert "SECURITY DEFINER" in m0018_sql
+    assert "SET search_path = ''" in m0018_sql
+    assert "REVOKE ALL ON FUNCTION public.hybrid_search_historical_chunks" in m0018_sql
+    assert "GRANT EXECUTE ON FUNCTION public.hybrid_search_historical_chunks" in m0018_sql
+
+    assert "ROLLBACK;" in verify_0018_sql
+    assert "hybrid_search_historical_chunks" in verify_0018_sql
+    assert "Verify 0018 Tenant A" in verify_0018_sql
+
+
+def test_0019_worker_security_hardening_and_verification() -> None:
+    """Validate 0019 signature preservation, lease/AI/date hardening guards, and verification SQL."""
+    m0016_sql = (MIGRATIONS_DIR / "0016_historical_document_intelligence.sql").read_text(encoding="utf-8")
+    m0019_sql = (MIGRATIONS_DIR / "0019_historical_worker_security_hardening.sql").read_text(encoding="utf-8")
+    verify_0019_sql = VERIFICATION_0019_FILE.read_text(encoding="utf-8")
+
+    for fn_name, ret_type in (
+        ("heartbeat_historical_processing_job", "jsonb"),
+        ("worker_record_ai_usage_begin", "public\\.ai_usage_logs"),
+        ("save_historical_extraction_review", "jsonb"),
+    ):
+        sig_re = re.compile(
+            rf"CREATE OR REPLACE FUNCTION public\.{fn_name}\((.*?)\)\s+RETURNS\s+{ret_type}",
+            re.DOTALL,
+        )
+        sig_16 = sig_re.search(m0016_sql)
+        sig_19 = sig_re.search(m0019_sql)
+        assert sig_16 is not None and sig_19 is not None, f"Missing signature for {fn_name}"
+        assert re.sub(r"\s+", " ", sig_16.group(1).strip()) == re.sub(
+            r"\s+", " ", sig_19.group(1).strip()
+        ), f"Signature drift detected for {fn_name}"
+        assert f"REVOKE ALL ON FUNCTION public.{fn_name}" in m0019_sql
+        assert f"GRANT EXECUTE ON FUNCTION public.{fn_name}" in m0019_sql
+
+    assert "v_job.worker_id IS DISTINCT FROM v_worker_id" in m0019_sql
+    assert "v_job.lease_expires_at IS NULL OR v_job.lease_expires_at <= v_now" in m0019_sql
+    assert "v_job.status <> 'processing'" in m0019_sql
+    assert "p_lease_seconds < 60 OR p_lease_seconds > 600" in m0019_sql
+    assert "p_reserved_tokens < 0" in m0019_sql
+    assert "Unsupported AI operation type." in m0019_sql
+    assert "Duplicate AI request identifier." in m0019_sql
+    assert "Invalid quotation_date_normalized format" in m0019_sql
+    assert "SECURITY DEFINER" in m0019_sql
+    assert "SET search_path = ''" in m0019_sql
+
+    assert "ROLLBACK;" in verify_0019_sql
+    assert "heartbeat_historical_processing_job" in verify_0019_sql
+    assert "worker_record_ai_usage_begin" in verify_0019_sql
+    assert "save_historical_extraction_review" in verify_0019_sql
+
+
+def test_0020_historical_chunk_item_fk_fix_and_verification() -> None:
+    """Ensure composite FK fk_hist_chunk_item_company only nulls nullable item_id, never NOT NULL company_id."""
+    m0020_sql = (MIGRATIONS_DIR / "0020_historical_chunk_item_fk_set_null_fix.sql").read_text(encoding="utf-8")
+    verify_0020_sql = VERIFICATION_0020_FILE.read_text(encoding="utf-8")
+
+    assert "DROP CONSTRAINT IF EXISTS fk_hist_chunk_item_company" in m0020_sql
+    assert "FOREIGN KEY (company_id, item_id)" in m0020_sql
+    assert "ON DELETE SET NULL (item_id)" in m0020_sql
+    assert "ROLLBACK;" in verify_0020_sql
+    assert "save_historical_extraction_review" in verify_0020_sql
+    assert "persist_historical_chunks_and_embeddings" in verify_0020_sql
+
+
+def test_0021_review_chunk_invalidation_and_verification() -> None:
+    """Ensure review edits invalidate outdated chunks/embeddings and support edited indexing_only worker claims."""
+    m0021_sql = (MIGRATIONS_DIR / "0021_historical_review_chunk_invalidation.sql").read_text(encoding="utf-8")
+    verify_0021_sql = VERIFICATION_0021_FILE.read_text(encoding="utf-8")
+
+    assert "DELETE FROM public.historical_document_chunks c" in m0021_sql
+    assert "indexing_status = 'pending'" in m0021_sql
+    assert "v_job.stage = 'indexing_only'" in m0021_sql
+    assert "Cannot save extraction edits while a processing or re-indexing job is active or queued." in m0021_sql
+    assert "SECURITY DEFINER" in m0021_sql
+    assert "SET search_path = ''" in m0021_sql
+    assert "ROLLBACK;" in verify_0021_sql
+    assert "hybrid_search_historical_chunks" in verify_0021_sql
 
 
 def test_sql_migrations_and_verification_parse_with_libpg_query() -> None:

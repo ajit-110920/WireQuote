@@ -8,6 +8,7 @@ import {
 
 test.describe('Milestone 2.5 E2E (Chromium Mocked Backend/Supabase)', () => {
   test('enforces protected routes when unauthenticated', async ({ page }) => {
+    test.setTimeout(60_000)
     await installMockBackend(page)
 
     for (const protectedPath of [
@@ -133,6 +134,9 @@ test.describe('Milestone 2.5 E2E (Chromium Mocked Backend/Supabase)', () => {
     // 8. Create second company & verify multi-company switching + unauthorized localStorage rejection
     await page.getByRole('link', { name: '+ New company' }).click()
     await expect(page).toHaveURL(/\/onboarding/)
+    await expect(
+      page.getByRole('heading', { name: 'Set up your contracting company' }),
+    ).toBeVisible()
     await page.getByLabel(/Company name/i).fill('Beta Wiring Solutions')
     await page.getByLabel(/Default tax rate/i).fill('10')
     await page.getByLabel(/Quote prefix/i).fill('BETA-')

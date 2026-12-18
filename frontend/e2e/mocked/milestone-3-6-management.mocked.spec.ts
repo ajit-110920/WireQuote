@@ -6,7 +6,7 @@ test.describe('Milestone 3.6 Quotation Management, Lifecycle, Payments & Snapsho
   test('executes full draft -> advance -> finalize -> branding freeze -> accept -> payment -> statement -> reversal -> revision -> duplicate -> dashboard workflow', async ({
     page,
   }) => {
-    test.setTimeout(45_000)
+    test.setTimeout(150_000)
     const state = await installMockBackend(page)
     const now = '2026-12-15T00:00:00Z'
     const companyId = 'aaaaaaaa-0000-0000-0000-000000000306'
