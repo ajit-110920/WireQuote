@@ -38,6 +38,12 @@ VERIFICATION_0020_FILE = (
 VERIFICATION_0021_FILE = (
     REPO_ROOT / "supabase" / "verification" / "verify_0021_historical_review_chunk_invalidation.sql"
 )
+AUDIT_0022_FILE = (
+    REPO_ROOT / "supabase" / "verification" / "audit_catalogue_matching_pre_0022.sql"
+)
+VERIFICATION_0022_FILE = (
+    REPO_ROOT / "supabase" / "verification" / "verify_0022_catalogue_matching.sql"
+)
 
 
 def test_migration_files_exist_in_order() -> None:
@@ -63,6 +69,7 @@ def test_migration_files_exist_in_order() -> None:
         "0019_historical_worker_security_hardening.sql",
         "0020_historical_chunk_item_fk_set_null_fix.sql",
         "0021_historical_review_chunk_invalidation.sql",
+        "0022_catalogue_matching.sql",
     ]
     for filename in expected:
         assert (MIGRATIONS_DIR / filename).is_file(), f"Missing {filename}"
@@ -87,6 +94,9 @@ def test_migration_files_exist_in_order() -> None:
     assert VERIFICATION_0018_FILE.is_file()
     assert VERIFICATION_0019_FILE.is_file()
     assert VERIFICATION_0020_FILE.is_file()
+    assert VERIFICATION_0021_FILE.is_file()
+    assert AUDIT_0022_FILE.is_file()
+    assert VERIFICATION_0022_FILE.is_file()
 
 
 def test_all_public_tables_have_rls_enabled_and_explicit_grants() -> None:
@@ -732,6 +742,28 @@ def test_0021_review_chunk_invalidation_and_verification() -> None:
     assert "SET search_path = ''" in m0021_sql
     assert "ROLLBACK;" in verify_0021_sql
     assert "hybrid_search_historical_chunks" in verify_0021_sql
+
+
+def test_0022_catalogue_matching_rls_invalidation_and_verification() -> None:
+    """Ensure 0022 protects catalogue embeddings with RLS, triggers invalidation on updates, and excludes cost tables."""
+    m0022_sql = (MIGRATIONS_DIR / "0022_catalogue_matching.sql").read_text(encoding="utf-8")
+    audit_0022_sql = AUDIT_0022_FILE.read_text(encoding="utf-8")
+    verify_0022_sql = VERIFICATION_0022_FILE.read_text(encoding="utf-8")
+
+    assert "ALTER TABLE public.catalogue_item_embeddings ENABLE ROW LEVEL SECURITY;" in m0022_sql
+    assert "REVOKE ALL ON TABLE public.catalogue_item_embeddings FROM PUBLIC, anon, authenticated;" in m0022_sql
+    assert "GRANT SELECT ON TABLE public.catalogue_item_embeddings TO authenticated;" in m0022_sql
+    assert "USING (public.is_company_member(company_id))" in m0022_sql
+    m0022_no_comments = re.sub(r"--.*", "", m0022_sql)
+    assert "material_costs" not in m0022_no_comments
+    assert "service_costs" not in m0022_no_comments
+    assert "trg_materials_invalidate_catalogue_embeddings" in m0022_sql
+    assert "trg_services_invalidate_catalogue_embeddings" in m0022_sql
+    assert "trg_material_units_invalidate_embeddings" in m0022_sql
+    assert "upsert_catalogue_item_embeddings" in m0022_sql
+    assert "search_catalogue_item_embeddings" in m0022_sql
+    assert "ROLLBACK;" in verify_0022_sql
+    assert "to_regclass('public.catalogue_item_embeddings')" in audit_0022_sql
 
 
 def test_sql_migrations_and_verification_parse_with_libpg_query() -> None:

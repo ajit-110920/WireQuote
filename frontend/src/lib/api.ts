@@ -12,6 +12,12 @@ import type {
   CompanyAISettingsUpdatePayload,
 } from '@/types/ai'
 import type {
+  CatalogueMatchBatchResponse,
+  CatalogueMatchQueryItem,
+  CatalogueMatchStatusResponse,
+  CatalogueReindexResponse,
+} from '@/types/catalogueMatch'
+import type {
   HistoricalBulkUploadResponse,
   HistoricalDocumentDetailResponse,
   HistoricalDocumentListResponse,
@@ -1922,4 +1928,55 @@ export async function searchHistoricalKnowledgeBase(
       signal,
     },
   )
+}
+
+export async function fetchCatalogueMatchStatus(
+  accessToken: string,
+  companyId: string,
+  signal?: AbortSignal,
+): Promise<CatalogueMatchStatusResponse> {
+  return requestJson<CatalogueMatchStatusResponse>('/api/v1/catalogue/match/status', {
+    method: 'GET',
+    accessToken,
+    companyId,
+    fallbackError: 'Failed to load catalogue matching readiness',
+    signal,
+  })
+}
+
+export async function matchCatalogueRequirements(
+  accessToken: string,
+  companyId: string,
+  payload: {
+    items: CatalogueMatchQueryItem[]
+    use_semantic?: boolean
+    include_historical_context?: boolean
+    max_candidates?: number
+  },
+  signal?: AbortSignal,
+): Promise<CatalogueMatchBatchResponse> {
+  return requestJson<CatalogueMatchBatchResponse>('/api/v1/catalogue/match', {
+    method: 'POST',
+    accessToken,
+    companyId,
+    body: payload,
+    fallbackError: 'Catalogue matching failed',
+    signal,
+  })
+}
+
+export async function reindexCatalogueEmbeddings(
+  accessToken: string,
+  companyId: string,
+  payload: { batch_limit?: number; force_all?: boolean } = {},
+  signal?: AbortSignal,
+): Promise<CatalogueReindexResponse> {
+  return requestJson<CatalogueReindexResponse>('/api/v1/catalogue/match/reindex', {
+    method: 'POST',
+    accessToken,
+    companyId,
+    body: payload,
+    fallbackError: 'Catalogue embedding reindex failed',
+    signal,
+  })
 }

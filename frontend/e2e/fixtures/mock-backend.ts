@@ -3596,6 +3596,176 @@ export async function installMockBackend(
       }
     }
 
+    if (pathname.startsWith('/api/v1/catalogue/match')) {
+      const companyId = request.headers()['x-company-id']
+      if (!companyId) {
+        await fulfillJson(route, 400, { detail: 'X-Company-ID required' })
+        return
+      }
+      const membership = state.memberships.find(
+        (m) => m.company_id === companyId && m.is_active,
+      )
+      if (!membership) {
+        await fulfillJson(route, 403, {
+          detail: 'You do not have access to the requested company.',
+        })
+        return
+      }
+      const role = membership.role
+
+      if (pathname === '/api/v1/catalogue/match/status' && request.method() === 'GET') {
+        const mats = state.materials.filter((m) => m.company_id === companyId && m.is_active)
+        const srvs = state.services.filter((s) => s.company_id === companyId && s.is_active)
+        await fulfillJson(route, 200, {
+          company_id: companyId,
+          active_materials_count: mats.length,
+          active_services_count: srvs.length,
+          total_active_catalogue_items: mats.length + srvs.length,
+          indexed_embeddings_count: mats.length + srvs.length,
+          stale_or_unindexed_count: 0,
+          embedding_config_version: 'gemini-embedding-001:d1536:l2:v1',
+          ai_enabled: true,
+          ai_available: true,
+        })
+        return
+      }
+
+      if (pathname === '/api/v1/catalogue/match/reindex' && request.method() === 'POST') {
+        if (role === 'viewer') {
+          await fulfillJson(route, 403, { detail: 'Insufficient permissions.' })
+          return
+        }
+        const total =
+          state.materials.filter((m) => m.company_id === companyId && m.is_active).length +
+          state.services.filter((s) => s.company_id === companyId && s.is_active).length
+        await fulfillJson(route, 200, {
+          company_id: companyId,
+          scanned_items: total,
+          indexed_count: 0,
+          remaining_unindexed: 0,
+          ai_requests_made: 0,
+          notice: null,
+        })
+        return
+      }
+
+      if (pathname === '/api/v1/catalogue/match' && request.method() === 'POST') {
+        const body = request.postDataJSON() as {
+          items: Array<{ query_index?: number; raw_text: string }>
+        }
+        const mats = state.materials.filter((m) => m.company_id === companyId && m.is_active)
+        const srvs = state.services.filter((s) => s.company_id === companyId && s.is_active)
+        const results = (body.items || []).map((q, idx) => {
+          const low = q.raw_text.toLowerCase()
+          const matHits = mats.filter(
+            (m) =>
+              low.includes((m.material_code ?? '').toLowerCase()) ||
+              m.name.toLowerCase().split(' ').some((w) => w.length > 3 && low.includes(w)),
+          )
+          const srvHits = srvs.filter(
+            (s) =>
+              low.includes((s.service_code ?? '').toLowerCase()) ||
+              s.name.toLowerCase().split(' ').some((w) => w.length > 3 && low.includes(w)),
+          )
+          const combined = [
+            ...matHits.map((m) => ({
+              item_id: m.id,
+              item_type: 'material',
+              code: m.material_code,
+              name: m.name,
+              brand: m.brand,
+              model_number: m.model_number,
+              specifications: m.specifications,
+              description: m.description,
+              category_name: 'Materials',
+              unit_id: m.unit_id,
+              unit_name: m.unit_name,
+              unit_symbol: m.unit_symbol,
+              hsn_sac_code: m.hsn_code,
+              selling_price: m.selling_price,
+              gst_rate: m.gst_rate,
+              is_active: true,
+              score: low.includes('1.5') && !m.name.toLowerCase().includes('1.5') ? 0.41 : 0.92,
+              confidence_level:
+                low.includes('1.5') && !m.name.toLowerCase().includes('1.5') ? 'low' : 'high',
+              matched_signals: ['deterministic'],
+              explanation: low.includes('1.5')
+                ? 'Cross-section conflict detected'
+                : `Matched material ${m.name}`,
+              matched_specs: [],
+              conflicting_specs: low.includes('1.5')
+                ? ['Cross-section mismatch: requested 1.5 sq mm, catalogue differs']
+                : [],
+              unit_compatibility: 'unknown',
+              unit_warning: null,
+              historical_hints: [],
+            })),
+            ...srvHits.map((s) => ({
+              item_id: s.id,
+              item_type: 'service',
+              code: s.service_code,
+              name: s.name,
+              brand: null,
+              model_number: null,
+              specifications: null,
+              description: s.description,
+              category_name: 'Services',
+              unit_id: s.unit_id,
+              unit_name: s.unit_name,
+              unit_symbol: s.unit_symbol,
+              hsn_sac_code: s.sac_code,
+              selling_price: s.selling_price,
+              gst_rate: s.gst_rate,
+              is_active: true,
+              score: 0.89,
+              confidence_level: 'high',
+              matched_signals: ['deterministic'],
+              explanation: `Matched service ${s.name}`,
+              matched_specs: [],
+              conflicting_specs: [],
+              unit_compatibility: 'unknown',
+              unit_warning: null,
+              historical_hints: [],
+            })),
+          ]
+          const unmatched = combined.length === 0 || low.includes('1.5')
+          return {
+            query_index: q.query_index ?? idx,
+            raw_text: q.raw_text,
+            detected_intent: low.includes('labour') ? 'service' : 'material',
+            parsed_unit: null,
+            parsed_specs: {},
+            match_status: unmatched ? 'unmatched' : combined.length > 1 ? 'ambiguous' : 'matched',
+            confidence_level: unmatched ? 'none' : combined.length > 1 ? 'medium' : 'high',
+            requires_confirmation: unmatched || combined.length > 1,
+            primary_candidate: unmatched ? null : combined[0],
+            alternatives: unmatched ? combined : combined.slice(1),
+            combined_notice: null,
+            historical_evidence: [],
+            warnings:
+              unmatched && combined[0]?.conflicting_specs ? combined[0].conflicting_specs : [],
+            explanation: unmatched ? 'No safe match found' : combined[0].explanation,
+          }
+        })
+        await fulfillJson(route, 200, {
+          company_id: companyId,
+          total_queries: results.length,
+          matched_count: results.filter((r) => r.match_status === 'matched').length,
+          ambiguous_count: results.filter((r) => r.match_status === 'ambiguous').length,
+          unmatched_count: results.filter((r) => r.match_status === 'unmatched').length,
+          deterministic_resolved_count: results.length,
+          semantic_search_used: false,
+          semantic_notice: null,
+          historical_context_used: false,
+          ai_requests_made: 0,
+          catalogue_items_indexed: 0,
+          latency_ms: 8.5,
+          results,
+        })
+        return
+      }
+    }
+
     await fulfillJson(route, 404, { detail: 'Not found' })
   })
 

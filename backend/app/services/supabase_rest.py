@@ -4133,6 +4133,68 @@ class SupabaseRestClient:
         )
         return result if isinstance(result, dict) else {}
 
+    async def list_catalogue_item_embeddings(
+        self,
+        *,
+        company_id: UUID,
+        embedding_config_version: str,
+        access_token: str,
+    ) -> list[dict[str, Any]]:
+        rows = await self._request(
+            "GET",
+            "/catalogue_item_embeddings",
+            access_token,
+            params={
+                "company_id": f"eq.{company_id}",
+                "embedding_config_version": f"eq.{embedding_config_version}",
+                "select": "item_type,item_id,content_sha256,embedding_config_version",
+                "limit": "5000",
+            },
+        )
+        return rows if isinstance(rows, list) else []
+
+    async def upsert_catalogue_item_embeddings_rpc(
+        self,
+        *,
+        company_id: UUID,
+        items: list[dict[str, Any]],
+        access_token: str,
+    ) -> int:
+        res = await self._request(
+            "POST",
+            "/rpc/upsert_catalogue_item_embeddings",
+            access_token,
+            json_body={
+                "p_company_id": str(company_id),
+                "p_items": items,
+            },
+        )
+        return int(res or 0)
+
+    async def search_catalogue_item_embeddings_rpc(
+        self,
+        *,
+        company_id: UUID,
+        query_embeddings: list[dict[str, Any]],
+        embedding_config_version: str,
+        include_archived: bool,
+        limit_per_query: int,
+        access_token: str,
+    ) -> list[dict[str, Any]]:
+        res = await self._request(
+            "POST",
+            "/rpc/search_catalogue_item_embeddings",
+            access_token,
+            json_body={
+                "p_company_id": str(company_id),
+                "p_query_embeddings": query_embeddings,
+                "p_embedding_config_version": embedding_config_version,
+                "p_include_archived": include_archived,
+                "p_limit_per_query": limit_per_query,
+            },
+        )
+        return res if isinstance(res, list) else []
+
 
 def get_supabase_rest_client(
     settings: Settings = Depends(get_settings),

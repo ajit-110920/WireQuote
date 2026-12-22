@@ -8,6 +8,10 @@ import {
 } from 'react'
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import { DashboardLayout } from '@/components/layout/DashboardLayout'
+import {
+  CatalogueMatchAssistant,
+  type MatchedDraftSelection,
+} from '@/components/quotations/CatalogueMatchAssistant'
 import { QuotationDocumentPreviewModal } from '@/components/quotations/QuotationDocumentPreviewModal'
 import { QuotationDuplicateModal } from '@/components/quotations/QuotationDuplicateModal'
 import { QuotationManagementPanel } from '@/components/quotations/QuotationManagementPanel'
@@ -669,6 +673,58 @@ function QuotationEditorWorkspace({
     ])
   }
 
+  const handleApplyMatchedSelections = (selections: MatchedDraftSelection[]) => {
+    const defaultSecKey = sections.length > 0 ? sections[sections.length - 1].key : null
+    const nextRows: DraftItem[] = selections.map((sel) => {
+      if (sel.kind === 'candidate' && sel.candidate) {
+        const c = sel.candidate
+        const qtyNum = sel.quantity ? Number(sel.quantity) : 1
+        return {
+          localKey: newRandomKey('item'),
+          sectionKey: defaultSecKey,
+          item_type: c.item_type,
+          material_id: c.item_type === 'material' ? c.item_id : null,
+          service_id: c.item_type === 'service' ? c.item_id : null,
+          item_code: c.code ?? '',
+          name: c.name,
+          description: c.specifications || c.description || '',
+          hsn_sac_code: c.hsn_sac_code ?? '',
+          unit_name: c.unit_name ?? (c.item_type === 'service' ? 'Job' : 'Nos'),
+          unit_symbol: c.unit_symbol ?? '',
+          quantity: Number.isFinite(qtyNum) && qtyNum > 0 ? qtyNum.toFixed(3) : '1.000',
+          unit_price: c.selling_price,
+          discount_type: 'none',
+          discount_value: '0.00',
+          tax_treatment: 'taxable',
+          gst_rate: c.gst_rate,
+        }
+      }
+      const qtyNum = sel.quantity ? Number(sel.quantity) : 1
+      return {
+        localKey: newRandomKey('item'),
+        sectionKey: defaultSecKey,
+        item_type: 'custom',
+        material_id: null,
+        service_id: null,
+        item_code: '',
+        name: sel.customText ?? 'Custom Requirement',
+        description: sel.customText ?? '',
+        hsn_sac_code: '',
+        unit_name: sel.parsedUnit ?? 'Nos',
+        unit_symbol: sel.parsedUnit ?? '',
+        quantity: Number.isFinite(qtyNum) && qtyNum > 0 ? qtyNum.toFixed(3) : '1.000',
+        unit_price: '0.00',
+        discount_type: 'none',
+        discount_value: '0.00',
+        tax_treatment: 'taxable',
+        gst_rate: Number(defaultTaxRate).toFixed(2),
+      }
+    })
+    if (nextRows.length > 0) {
+      setItems((prev) => [...prev, ...nextRows])
+    }
+  }
+
   const updateItemField = <K extends keyof DraftItem>(
     localKey: string,
     field: K,
@@ -1186,6 +1242,15 @@ function QuotationEditorWorkspace({
               </Button>
             </div>
           </div>
+
+          <CatalogueMatchAssistant
+            accessToken={accessToken}
+            companyId={companyId}
+            currencyCode={currencyCode}
+            defaultTaxRate={Number(defaultTaxRate).toFixed(2)}
+            canEditEmbeddings={isRoleEditor}
+            onApplySelections={handleApplyMatchedSelections}
+          />
 
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
             {/* Searchable Material Picker */}

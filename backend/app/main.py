@@ -8,6 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.routes.ai import router as ai_router
 from app.api.routes.auth import router as auth_router
+from app.api.routes.catalogue_match import router as catalogue_match_router
 from app.api.routes.companies import router as companies_router
 from app.api.routes.customers import router as customers_router
 from app.api.routes.health import router as health_router
@@ -54,6 +55,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(health_router, prefix=app_settings.api_v1_prefix)
     application.include_router(auth_router, prefix=app_settings.api_v1_prefix)
     application.include_router(ai_router, prefix=app_settings.api_v1_prefix)
+    application.include_router(catalogue_match_router, prefix=app_settings.api_v1_prefix)
     application.include_router(companies_router, prefix=app_settings.api_v1_prefix)
     application.include_router(customers_router, prefix=app_settings.api_v1_prefix)
     application.include_router(historical_router, prefix=app_settings.api_v1_prefix)
