@@ -20,6 +20,7 @@ import {
   type SignUpResult,
 } from '@/context/auth-context'
 import { ApiError, fetchAuthMe } from '@/lib/api'
+import { clearAllPendingDraftRequestIds } from '@/lib/idempotency'
 import { buildAuthRedirectUrl } from '@/lib/redirects'
 import { getSupabaseClient, isSupabaseConfigured } from '@/lib/supabase'
 import type { AuthMeResponse } from '@/types/auth'
@@ -387,6 +388,7 @@ export function AuthProvider({ children, supabaseClient }: AuthProviderProps) {
 
   const signOut = useCallback(async () => {
     authEpochRef.current += 1
+    clearAllPendingDraftRequestIds()
     if (client) {
       await client.auth.signOut()
     }

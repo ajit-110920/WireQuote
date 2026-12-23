@@ -4,12 +4,13 @@ from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 import math
 from typing import Any, Literal
-from uuid import UUID, uuid4
+from uuid import UUID, uuid4, uuid5
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import anyio
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
+from app.api.routes.ai import get_ai_provider
 from app.api.routes.quotation_documents import MAX_FINALIZED_ARTIFACT_BYTES, _RENDER_SEMAPHORE
 from app.core.config import Settings, get_settings
 from app.core.tenant import (
@@ -18,6 +19,12 @@ from app.core.tenant import (
     require_company_admin,
     require_quotation_editor,
 )
+from app.schemas.nl_quotation import (
+    NLQuotationGenerateRequest,
+    NLQuotationProposalResponse,
+)
+from app.services.ai.base import AIProvider
+from app.services.nl_quotation import generate_nl_quotation_proposal
 from app.services.quotation_attestation import (
     build_attempt_canonical_message,
     build_finalization_canonical_message,
@@ -188,7 +195,11 @@ async def _prepare_save_payload(
     client_key_map: dict[str, UUID] = {}
 
     for order_idx, section in enumerate(payload.sections):
-        sec_id = section.id or uuid4()
+        sec_id = section.id or (
+            uuid5(payload.client_request_id, f"section:{idx}")
+            if payload.client_request_id is not None
+            else uuid4()
+        )
         valid_section_ids.add(sec_id)
         if section.client_key:
             client_key_map[section.client_key] = sec_id
@@ -247,7 +258,14 @@ async def _prepare_save_payload(
 
         item_rows.append(
             {
-                "id": str(item_in.id or uuid4()),
+                "id": str(
+                    item_in.id
+                    or (
+                        uuid5(payload.client_request_id, f"item:{order_idx}")
+                        if payload.client_request_id is not None
+                        else uuid4()
+                    )
+                ),
                 "section_id": str(resolved_sec_id) if resolved_sec_id else None,
                 "item_type": item_in.item_type,
                 "material_id": str(item_in.material_id) if item_in.material_id else None,
@@ -570,16 +588,38 @@ async def create_quotation_draft(
         tenant=tenant,
         supabase=supabase,
     )
-    saved = await supabase.save_quotation_draft_rpc(
-        company_id=tenant.company_id,
-        quotation_id=None,
-        expected_version=None,
-        header=header_payload,
-        sections=section_rows,
-        items=item_rows,
-        internal_notes=payload.internal_notes,
-        access_token=tenant.user.access_token,
-    )
+    if payload.client_request_id is not None:
+        payload_hash = canonical_json_sha256(
+            {
+                "header": header_payload,
+                "sections": section_rows,
+                "items": item_rows,
+                "internal_notes": (payload.internal_notes or "").strip(),
+            }
+        )
+        saved = await supabase.save_quotation_draft_rpc(
+            company_id=tenant.company_id,
+            quotation_id=None,
+            expected_version=None,
+            header=header_payload,
+            sections=section_rows,
+            items=item_rows,
+            internal_notes=payload.internal_notes,
+            access_token=tenant.user.access_token,
+            client_request_id=payload.client_request_id,
+            payload_sha256=payload_hash,
+        )
+    else:
+        saved = await supabase.save_quotation_draft_rpc(
+            company_id=tenant.company_id,
+            quotation_id=None,
+            expected_version=None,
+            header=header_payload,
+            sections=section_rows,
+            items=item_rows,
+            internal_notes=payload.internal_notes,
+            access_token=tenant.user.access_token,
+        )
     detail = await supabase.get_quotation_detail(
         company_id=tenant.company_id,
         quotation_id=UUID(str(saved["id"])),
@@ -592,6 +632,27 @@ async def create_quotation_draft(
             detail="Saved quotation could not be reloaded.",
         )
     return QuotationDetailResponse.model_validate(detail)
+
+
+@router.post(
+    "/nl-generate",
+    response_model=NLQuotationProposalResponse,
+    summary="Generate an editable, non-persisted quotation proposal from natural language requirements",
+)
+async def generate_quotation_from_natural_language(
+    payload: NLQuotationGenerateRequest,
+    tenant: TenantContext = Depends(require_quotation_editor),
+    settings: Settings = Depends(get_settings),
+    provider: AIProvider | None = Depends(get_ai_provider),
+    supabase: SupabaseRestClient = Depends(get_supabase_rest_client),
+) -> NLQuotationProposalResponse:
+    return await generate_nl_quotation_proposal(
+        request=payload,
+        tenant=tenant,
+        settings=settings,
+        provider=provider,
+        supabase=supabase,
+    )
 
 
 @router.get(

@@ -286,9 +286,18 @@ function QuotationsWorkspace({
             </Button>
           )}
           {canEdit && (
-            <Button type="button" onClick={() => navigate('/quotations/new')}>
-              New Quotation
-            </Button>
+            <>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => navigate('/quotations/ai')}
+              >
+                Create with AI
+              </Button>
+              <Button type="button" onClick={() => navigate('/quotations/new')}>
+                New Quotation
+              </Button>
+            </>
           )}
         </div>
       </div>

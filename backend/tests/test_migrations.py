@@ -44,6 +44,12 @@ AUDIT_0022_FILE = (
 VERIFICATION_0022_FILE = (
     REPO_ROOT / "supabase" / "verification" / "verify_0022_catalogue_matching.sql"
 )
+AUDIT_0023_FILE = (
+    REPO_ROOT / "supabase" / "verification" / "audit_quotation_idempotency_pre_0023.sql"
+)
+VERIFICATION_0023_FILE = (
+    REPO_ROOT / "supabase" / "verification" / "verify_0023_quotation_draft_idempotency.sql"
+)
 
 
 def test_migration_files_exist_in_order() -> None:
@@ -70,6 +76,7 @@ def test_migration_files_exist_in_order() -> None:
         "0020_historical_chunk_item_fk_set_null_fix.sql",
         "0021_historical_review_chunk_invalidation.sql",
         "0022_catalogue_matching.sql",
+        "0023_quotation_draft_idempotency.sql",
     ]
     for filename in expected:
         assert (MIGRATIONS_DIR / filename).is_file(), f"Missing {filename}"
@@ -764,6 +771,21 @@ def test_0022_catalogue_matching_rls_invalidation_and_verification() -> None:
     assert "search_catalogue_item_embeddings" in m0022_sql
     assert "ROLLBACK;" in verify_0022_sql
     assert "to_regclass('public.catalogue_item_embeddings')" in audit_0022_sql
+
+
+def test_0023_quotation_draft_idempotency_invariants() -> None:
+    m0023 = (MIGRATIONS_DIR / "0023_quotation_draft_idempotency.sql").read_text(encoding="utf-8")
+    audit_0023 = AUDIT_0023_FILE.read_text(encoding="utf-8")
+    verify_0023 = VERIFICATION_0023_FILE.read_text(encoding="utf-8")
+    assert "PRIMARY KEY (company_id, client_request_id)" in m0023
+    assert "ENABLE ROW LEVEL SECURITY;" in m0023
+    assert "GRANT SELECT ON TABLE public.quotation_draft_idempotency_keys TO authenticated;" in m0023
+    assert "save_quotation_draft_idempotent" in m0023
+    assert "pg_catalog.pg_advisory_xact_lock" in m0023
+    assert "SET search_path = ''" in m0023
+    assert "IDEMPOTENCY_CONFLICT" in m0023
+    assert "ROLLBACK;" in verify_0023
+    assert "to_regclass('public.quotation_draft_idempotency_keys')" in audit_0023
 
 
 def test_sql_migrations_and_verification_parse_with_libpg_query() -> None:

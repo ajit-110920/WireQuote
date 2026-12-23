@@ -33,6 +33,11 @@ const ForgotPasswordPage = lazy(() =>
 const KnowledgeBasePage = lazy(() =>
   import('@/pages/KnowledgeBasePage').then((m) => ({ default: m.KnowledgeBasePage })),
 )
+const NLQuotationBuilderPage = lazy(() =>
+  import('@/pages/NLQuotationBuilderPage').then((m) => ({
+    default: m.NLQuotationBuilderPage,
+  })),
+)
 const LoginPage = lazy(() =>
   import('@/pages/LoginPage').then((m) => ({ default: m.LoginPage })),
 )
@@ -143,6 +148,16 @@ export function AppRoutes() {
           <ProtectedRoute>
             <CompanyRequiredRoute>
               <QuotationsPage />
+            </CompanyRequiredRoute>
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/quotations/ai"
+        element={
+          <ProtectedRoute>
+            <CompanyRequiredRoute>
+              <NLQuotationBuilderPage />
             </CompanyRequiredRoute>
           </ProtectedRoute>
         }

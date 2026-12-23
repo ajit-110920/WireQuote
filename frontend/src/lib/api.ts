@@ -18,6 +18,10 @@ import type {
   CatalogueReindexResponse,
 } from '@/types/catalogueMatch'
 import type {
+  NLQuotationGeneratePayload,
+  NLQuotationProposalResponse,
+} from '@/types/nlQuotation'
+import type {
   HistoricalBulkUploadResponse,
   HistoricalDocumentDetailResponse,
   HistoricalDocumentListResponse,
@@ -1977,6 +1981,22 @@ export async function reindexCatalogueEmbeddings(
     companyId,
     body: payload,
     fallbackError: 'Catalogue embedding reindex failed',
+    signal,
+  })
+}
+
+export async function generateQuotationFromNL(
+  accessToken: string,
+  companyId: string,
+  payload: NLQuotationGeneratePayload,
+  signal?: AbortSignal,
+): Promise<NLQuotationProposalResponse> {
+  return requestJson<NLQuotationProposalResponse>('/api/v1/quotations/nl-generate', {
+    method: 'POST',
+    accessToken,
+    companyId,
+    body: payload,
+    fallbackError: 'Natural language quotation generation failed',
     signal,
   })
 }

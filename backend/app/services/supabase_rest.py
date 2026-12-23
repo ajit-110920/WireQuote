@@ -1441,12 +1441,25 @@ class SupabaseRestClient:
         items: list[dict[str, Any]],
         internal_notes: str | None,
         access_token: str,
+        client_request_id: UUID | None = None,
+        payload_sha256: str | None = None,
     ) -> dict[str, Any]:
-        result = await self._request(
-            "POST",
-            "/rpc/save_quotation_draft",
-            access_token,
-            json_body={
+        if client_request_id is not None and payload_sha256 is not None:
+            rpc_path = "/rpc/save_quotation_draft_idempotent"
+            body: dict[str, Any] = {
+                "p_company_id": str(company_id),
+                "p_client_request_id": str(client_request_id),
+                "p_payload_sha256": payload_sha256,
+                "p_quotation_id": str(quotation_id) if quotation_id else None,
+                "p_expected_version": expected_version,
+                "p_header": header,
+                "p_sections": sections,
+                "p_items": items,
+                "p_internal_notes": internal_notes,
+            }
+        else:
+            rpc_path = "/rpc/save_quotation_draft"
+            body = {
                 "p_company_id": str(company_id),
                 "p_quotation_id": str(quotation_id) if quotation_id else None,
                 "p_expected_version": expected_version,
@@ -1454,8 +1467,22 @@ class SupabaseRestClient:
                 "p_sections": sections,
                 "p_items": items,
                 "p_internal_notes": internal_notes,
-            },
-        )
+            }
+        try:
+            result = await self._request(
+                "POST",
+                rpc_path,
+                access_token,
+                json_body=body,
+            )
+        except HTTPException as exc:
+            detail_str = str(exc.detail or "")
+            if "IDEMPOTENCY_CONFLICT" in detail_str or "23505" in detail_str:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="This request ID was already used with a different quotation payload.",
+                ) from exc
+            raise
         if isinstance(result, dict) and "id" in result:
             return result
         raise HTTPException(

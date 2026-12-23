@@ -2331,6 +2331,241 @@ export async function installMockBackend(
       const isAdmin = ['owner', 'admin'].includes(membership.role)
       const isEditor = ['owner', 'admin', 'estimator'].includes(membership.role)
 
+      if (pathname === '/api/v1/quotations/nl-generate' && request.method() === 'POST') {
+        if (!isEditor) {
+          await fulfillJson(route, 403, { detail: 'Insufficient permissions.' })
+          return
+        }
+        const body = request.postDataJSON() as {
+          prompt_text: string
+          customer_id?: string | null
+          preserve_items?: Array<Record<string, unknown>>
+          clarification_answers?: Array<{
+            question_id: string
+            target_item_index?: number | null
+            category: string
+            selected_option_id?: string | null
+            answer_text: string
+          }>
+        }
+        const custList = state.customers.filter((c) => c.company_id === companyId && c.is_active)
+        const selectedCust =
+          (body.customer_id ? custList.find((c) => c.id === body.customer_id) : null) ??
+          custList[0] ??
+          null
+        const mat = state.materials.find((m) => m.company_id === companyId && m.is_active) ?? null
+        const srv = state.services.find((s) => s.company_id === companyId && s.is_active) ?? null
+
+        const answeredQty = body.clarification_answers?.find((a) => a.category === 'missing_quantity')
+        const preserved = body.preserve_items ?? []
+        const items =
+          preserved.length > 0
+            ? preserved.map((p, idx) => {
+                const isTarget =
+                  answeredQty &&
+                  (answeredQty.target_item_index === null ||
+                    answeredQty.target_item_index === idx ||
+                    answeredQty.target_item_index === Number(p.item_index))
+                return {
+                  item_index: idx,
+                  source_text: String(p.source_text ?? ''),
+                  section_key: (p.section_key as string | null) ?? null,
+                  item_intent: p.item_type === 'service' ? 'service' : 'material',
+                  item_type: String(p.item_type ?? 'custom'),
+                  material_id: (p.material_id as string | null) ?? null,
+                  service_id: (p.service_id as string | null) ?? null,
+                  item_code: (p.item_code as string | null) ?? null,
+                  name: String(p.name ?? 'Item'),
+                  description: (p.description as string | null) ?? null,
+                  hsn_sac_code: (p.hsn_sac_code as string | null) ?? null,
+                  unit_name: String(p.unit_name ?? 'Nos'),
+                  unit_symbol: (p.unit_symbol as string | null) ?? null,
+                  quantity: isTarget ? answeredQty.answer_text.replace(/[^0-9.]/g, '') || '10' : ((p.quantity as string | null) ?? null),
+                  unit_price: (p.unit_price as string | null) ?? null,
+                  rate_source: String(p.rate_source ?? 'manual_entry'),
+                  explicit_rate: null,
+                  catalogue_rate: null,
+                  discount_type: String(p.discount_type ?? 'none'),
+                  discount_value: String(p.discount_value ?? '0.00'),
+                  tax_treatment: String(p.tax_treatment ?? 'taxable'),
+                  gst_rate: String(p.gst_rate ?? '18.00'),
+                  match_status: 'preserved',
+                  confidence_level: 'high',
+                  requires_confirmation: false,
+                  unit_compatibility: 'exact',
+                  primary_candidate: null,
+                  alternatives: [],
+                  matched_specs: [],
+                  conflicting_specs: [],
+                  missing_fields: [],
+                  warnings: [],
+                  historical_evidence: [],
+                  is_duplicate_of_index: null,
+                }
+              })
+            : [
+                {
+                  item_index: 0,
+                  source_text: '100 metres of 4 Core 16 sq mm XLPE Armoured Cable Polycab',
+                  section_key: 'sec-1',
+                  item_intent: 'material',
+                  item_type: mat ? 'material' : 'custom',
+                  material_id: mat?.id ?? null,
+                  service_id: null,
+                  item_code: mat?.material_code ?? null,
+                  name: mat?.name ?? '4 Core 16 sq mm XLPE Armoured Cable',
+                  description: mat?.description ?? null,
+                  hsn_sac_code: mat?.hsn_code ?? '8544',
+                  unit_name: 'Meter',
+                  unit_symbol: 'Mtr',
+                  quantity: '100.000',
+                  unit_price: mat?.selling_price ?? '450.00',
+                  rate_source: mat ? 'catalogue' : 'missing',
+                  explicit_rate: null,
+                  catalogue_rate: mat?.selling_price ?? null,
+                  discount_type: 'none',
+                  discount_value: '0.00',
+                  tax_treatment: 'taxable',
+                  gst_rate: mat?.gst_rate ?? '18.00',
+                  match_status: mat ? 'matched' : 'unmatched',
+                  confidence_level: mat ? 'high' : 'none',
+                  requires_confirmation: false,
+                  unit_compatibility: 'exact',
+                  primary_candidate: null,
+                  alternatives: [],
+                  matched_specs: ['4C', '16 sq mm'],
+                  conflicting_specs: [],
+                  missing_fields: [],
+                  warnings: [],
+                  historical_evidence: [],
+                  is_duplicate_of_index: null,
+                },
+                {
+                  item_index: 1,
+                  source_text: 'Cable Laying & Termination Labour',
+                  section_key: 'sec-1',
+                  item_intent: 'service',
+                  item_type: srv ? 'service' : 'custom',
+                  material_id: null,
+                  service_id: srv?.id ?? null,
+                  item_code: srv?.service_code ?? null,
+                  name: srv?.name ?? 'Cable Laying & Termination Labour',
+                  description: srv?.description ?? null,
+                  hsn_sac_code: srv?.sac_code ?? '995461',
+                  unit_name: 'Meter',
+                  unit_symbol: 'Mtr',
+                  quantity: answeredQty ? answeredQty.answer_text.replace(/[^0-9.]/g, '') || '100.000' : '100.000',
+                  unit_price: srv?.selling_price ?? '125.00',
+                  rate_source: srv ? 'catalogue' : 'missing',
+                  explicit_rate: null,
+                  catalogue_rate: srv?.selling_price ?? null,
+                  discount_type: 'none',
+                  discount_value: '0.00',
+                  tax_treatment: 'taxable',
+                  gst_rate: srv?.gst_rate ?? '18.00',
+                  match_status: srv ? 'matched' : 'unmatched',
+                  confidence_level: srv ? 'high' : 'none',
+                  requires_confirmation: false,
+                  unit_compatibility: 'exact',
+                  primary_candidate: null,
+                  alternatives: [],
+                  matched_specs: [],
+                  conflicting_specs: [],
+                  missing_fields: [],
+                  warnings: [],
+                  historical_evidence: [],
+                  is_duplicate_of_index: null,
+                },
+              ]
+
+        const gross = items.reduce((acc, it) => {
+          const q = Number(it.quantity ?? 0)
+          const r = Number(it.unit_price ?? 0)
+          return acc + q * r
+        }, 0)
+        const tax = gross * 0.18
+        const grand = gross + tax
+
+        await fulfillJson(route, 200, {
+          company_id: companyId,
+          extraction_mode: 'deterministic_fallback',
+          detected_languages: ['en'],
+          ai_requests_made: 0,
+          ai_total_tokens: 0,
+          ai_notice: null,
+          historical_context_used: true,
+          customer_resolution: {
+            mentioned_name: selectedCust?.name ?? null,
+            status: selectedCust ? 'resolved' : 'not_mentioned',
+            selected_customer: selectedCust
+              ? {
+                  id: selectedCust.id,
+                  name: selectedCust.name,
+                  business_name: selectedCust.business_name,
+                  city: selectedCust.city,
+                  state: selectedCust.state,
+                  score: 0.98,
+                }
+              : null,
+            candidates: [],
+          },
+          commercial_terms: {
+            quotation_title: 'Main LT Cable & DB Upgrade',
+            project_name: 'Industrial Block A',
+            place_of_supply_state: selectedCust?.state ?? 'Maharashtra',
+            gst_pricing_mode: 'exclusive',
+            tax_mode: 'auto',
+            quote_discount_type: 'none',
+            quote_discount_value: '0.00',
+            requested_advance_type: 'percentage',
+            requested_advance_value: '40.00',
+            payment_terms: '40% advance, balance on delivery',
+            validity_days: 30,
+            customer_notes: 'GST extra as applicable.',
+            conflicting_instructions: [],
+          },
+          sections: [
+            {
+              client_key: 'sec-1',
+              title: 'Cable Supply & Laying',
+              description: null,
+              sort_order: 0,
+            },
+          ],
+          items,
+          clarifications: [],
+          historical_work_suggestions: [
+            {
+              document_id: '99999999-9999-4999-8999-000000000001',
+              document_title: 'Past LT Upgrade Reference',
+              source_reference: 'REF-HIST-01',
+              source_locator: 'Page 1, Item 3',
+              suggested_scope: 'Include cable gland termination & insulation resistance testing checklist',
+              review_status: 'approved',
+            },
+          ],
+          financial_preview: {
+            calculable_items_count: items.length,
+            incomplete_items_count: 0,
+            subtotal_gross: gross.toFixed(2),
+            item_discount_total: '0.00',
+            quote_discount_amount: '0.00',
+            taxable_amount: gross.toFixed(2),
+            cgst_amount: (tax / 2).toFixed(2),
+            sgst_amount: (tax / 2).toFixed(2),
+            igst_amount: '0.00',
+            tax_amount: tax.toFixed(2),
+            grand_total: grand.toFixed(2),
+            requested_advance_amount: (grand * 0.4).toFixed(2),
+            amount_in_words: `INR ${grand.toFixed(2)}`,
+          },
+          warnings: [],
+          ready_to_create_draft: Boolean(selectedCust),
+          latency_ms: 12.4,
+        })
+        return
+      }
+
       const getNumCfg = (): MockQuotationNumberConfig =>
         state.quotationNumberConfigs.get(companyId) ?? {
           company_id: companyId,

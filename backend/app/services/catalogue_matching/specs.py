@@ -102,6 +102,9 @@ _KNOWN_BRANDS: tuple[str, ...] = (
 
 # Mutually distinct electrical device families that should never high-confidence match across families
 _DEVICE_FAMILIES: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("point_wiring", re.compile(r"\bpoint\s+wiring\b", re.I)),
+    ("cable_gland", re.compile(r"\bgland(?:s)?\b", re.I)),
+    ("lug", re.compile(r"\blug(?:s)?\b", re.I)),
     ("mccb", re.compile(r"\bmccb\b", re.I)),
     ("rccb", re.compile(r"\b(?:rccb|elcb)\b", re.I)),
     ("rcbo", re.compile(r"\brcbo\b", re.I)),
@@ -236,6 +239,7 @@ class ElectricalSpecProfile:
     current_rating_a: Decimal | None = None
     breaking_capacity_ka: Decimal | None = None
     voltage_v: Decimal | None = None
+    wattage_w: Decimal | None = None
     poles: str | None = None
     device_family: str | None = None
     conductor_material: str | None = None
@@ -258,6 +262,8 @@ class ElectricalSpecProfile:
             out["breaking_ka"] = _format_decimal_clean(self.breaking_capacity_ka)
         if self.voltage_v is not None:
             out["voltage_v"] = _format_decimal_clean(self.voltage_v)
+        if self.wattage_w is not None:
+            out["wattage_w"] = _format_decimal_clean(self.wattage_w)
         if self.poles:
             out["poles"] = self.poles
         if self.device_family:
@@ -317,6 +323,11 @@ def extract_electrical_profile(
         val = Decimal(m_v.group(1))
         unit_v = m_v.group(2).lower()
         voltage_v = val * Decimal("1000") if unit_v == "kv" else val
+
+    wattage_w: Decimal | None = None
+    m_w = re.search(r"\b(\d+(?:\.\d+)?)\s*(?:w|watt|watts)\b", normalized, re.I)
+    if m_w:
+        wattage_w = Decimal(m_w.group(1))
 
     poles: str | None = None
     m_p = _POLE_RE.search(normalized)
@@ -400,6 +411,7 @@ def extract_electrical_profile(
         current_rating_a=current_rating,
         breaking_capacity_ka=breaking_ka,
         voltage_v=voltage_v,
+        wattage_w=wattage_w,
         poles=poles,
         device_family=device_family,
         conductor_material=conductor,
@@ -535,6 +547,19 @@ def compare_electrical_profiles(
             )
             hard_conflict = True
             penalty += 0.40
+
+    # 8b. Wattage rating (20W vs 40W)
+    if query.wattage_w is not None and item.wattage_w is not None:
+        if query.wattage_w == item.wattage_w:
+            matched.append(f"{_format_decimal_clean(query.wattage_w)}W")
+            bonus += 0.08
+        else:
+            conflicts.append(
+                f"Wattage mismatch: requested {_format_decimal_clean(query.wattage_w)}W, "
+                f"catalogue is {_format_decimal_clean(item.wattage_w)}W"
+            )
+            hard_conflict = True
+            penalty += 0.45
 
     # 9. Breaking capacity (6kA vs 10kA / 25kA)
     if query.breaking_capacity_ka is not None and item.breaking_capacity_ka is not None:

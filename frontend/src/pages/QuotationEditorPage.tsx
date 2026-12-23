@@ -22,6 +22,10 @@ import { Input } from '@/components/ui/Input'
 import { useAuth } from '@/context/auth-context'
 import { useTenant } from '@/context/tenant-context'
 import {
+  clearPendingDraftRequestId,
+  getOrCreatePendingDraftRequestId,
+} from '@/lib/idempotency'
+import {
   ApiError,
   calculateQuotationPreview,
   createQuotationDraft,
@@ -150,6 +154,7 @@ function serializeDraftSignature(payload: {
 
 function QuotationEditorWorkspace({
   accessToken,
+  userId,
   companyId,
   quotationId,
   activeRole,
@@ -158,6 +163,7 @@ function QuotationEditorWorkspace({
   defaultTerms,
 }: {
   accessToken: string
+  userId: string
   companyId: string
   quotationId?: string
   activeRole: string
@@ -825,8 +831,14 @@ function QuotationEditorWorkspace({
     try {
       const saved = quotationId
         ? await updateQuotationDraft(accessToken, companyId, quotationId, savePayload)
-        : await createQuotationDraft(accessToken, companyId, savePayload)
+        : await createQuotationDraft(accessToken, companyId, {
+            ...savePayload,
+            client_request_id: getOrCreatePendingDraftRequestId('manual', companyId, userId),
+          })
 
+      if (!quotationId) {
+        clearPendingDraftRequestId('manual', companyId, userId)
+      }
       applyDetailToState(saved)
       const savedMessage = `Saved draft quotation ${saved.quotation_number} (v${saved.version}).`
       setNotice(savedMessage)
@@ -2056,9 +2068,10 @@ function QuotationEditorWorkspace({
 export function QuotationEditorPage() {
   const { quotationId } = useParams<{ quotationId?: string }>()
   const navigate = useNavigate()
-  const { session } = useAuth()
+  const { session, user } = useAuth()
   const { activeCompanyId, activeCompany, activeMembership, activeRole } = useTenant()
   const accessToken = session?.access_token ?? null
+  const userId = user?.id ?? 'anon'
   const prevCompanyRef = useRef<string | null>(activeCompanyId)
 
   useEffect(() => {
@@ -2083,8 +2096,9 @@ export function QuotationEditorPage() {
     <DashboardLayout>
       {accessToken && activeCompanyId && activeRole ? (
         <QuotationEditorWorkspace
-          key={`${activeCompanyId}:${quotationId ?? 'new'}`}
+          key={`${userId}:${activeCompanyId}:${quotationId ?? 'new'}`}
           accessToken={accessToken}
+          userId={userId}
           companyId={activeCompanyId}
           quotationId={quotationId}
           activeRole={activeRole}

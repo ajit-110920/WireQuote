@@ -478,3 +478,196 @@ async def test_opt_in_live_gemini_hybrid_retrieval_eval() -> None:
         assert hybrid_r1 == len(queries)
     finally:
         await GeminiAIProvider.aclose_all()
+
+
+@pytest.mark.live_ai
+@pytest.mark.anyio
+async def test_opt_in_live_gemini_nl_quotation_eval() -> None:
+    """Opt-in live Gemini evaluation for NL quotation builder using synthetic EN/HI/MR prompts only."""
+    if os.environ.get("RUN_LIVE_AI_SMOKE", "").strip().lower() != "true":
+        pytest.skip("Opt-in live NL quotation eval skipped unless RUN_LIVE_AI_SMOKE=true.")
+
+    get_settings.cache_clear()
+    settings: Settings = get_settings()
+    if not settings.is_ai_available:
+        pytest.skip("Live NL quotation eval requires AI_ENABLED=true and GEMINI_API_KEY.")
+
+    from decimal import Decimal
+    import json
+    from app.core.security import AuthenticatedUser
+    from app.core.tenant import TenantContext
+    from app.schemas.nl_quotation import NLQuotationGenerateRequest
+    from app.services.ai.base import AIProvider
+    from app.services.nl_quotation import generate_nl_quotation_proposal
+    from tests.test_nl_quotation import _FakeNLStore
+    from tests.test_catalogue_matching import COMPANY_A, USER_OWNER
+
+    # Hard 3-request cap (including any retries) + zero automatic retries
+    capped_settings = settings.model_copy(update={"ai_max_retries": 0})
+    raw_provider = GeminiAIProvider(capped_settings)
+
+    class _ThreeCallCapProvider(AIProvider):
+        provider_name = "gemini"
+
+        def __init__(self, inner: AIProvider, max_calls: int = 3) -> None:
+            self._inner = inner
+            self._max_calls = max_calls
+            self.calls_made = 0
+            self.embed_calls = 0
+
+        async def generate_text(self, request):
+            if self.calls_made >= self._max_calls:
+                raise RuntimeError(f"Hard Gemini request limit ({self._max_calls}) reached!")
+            self.calls_made += 1
+            return await self._inner.generate_text(request)
+
+        async def generate_structured(self, request, schema_model):
+            if self.calls_made >= self._max_calls:
+                raise RuntimeError(f"Hard Gemini request limit ({self._max_calls}) reached!")
+            self.calls_made += 1
+            return await self._inner.generate_structured(request, schema_model)
+
+        async def generate_embeddings(self, request):
+            self.embed_calls += 1
+            raise RuntimeError("Embedding calls are strictly disabled for this evaluation!")
+
+        async def verify_models(self, *, generation_model: str, embedding_model: str):
+            return await self._inner.verify_models(
+                generation_model=generation_model, embedding_model=embedding_model
+            )
+
+        async def aclose(self) -> None:
+            await self._inner.aclose()
+
+    provider = _ThreeCallCapProvider(raw_provider, max_calls=3)
+    results: list[tuple[str, object]] = []
+    try:
+        store = _FakeNLStore(capped_settings)
+        tenant = TenantContext(
+            user=AuthenticatedUser(
+                user_id=USER_OWNER,
+                email="eval@wirequote.test",
+                role="authenticated",
+                access_token="eval-token",
+            ),
+            company_id=COMPANY_A,
+            role="owner",
+        )
+
+        # Case 1: English commercial BOQ
+        r_en = await generate_nl_quotation_proposal(
+            request=NLQuotationGenerateRequest(
+                prompt_text=(
+                    "Project: SynthTech Office Upgrade\n"
+                    "100 metres of 4 Core 16 sq mm XLPE Armoured Cable Polycab\n"
+                    "5 units of 32A SP MCB C-Curve 10kA Schneider\n"
+                    "40% advance, valid for 30 days, GST extra"
+                ),
+                use_ai=True,
+                use_semantic_matching=False,
+                include_historical_context=False,
+            ),
+            tenant=tenant,
+            settings=capped_settings,
+            provider=provider,
+            supabase=store,  # type: ignore[arg-type]
+        )
+        results.append(("en_boq", r_en))
+
+        # Case 2: Hindi / Hinglish mixed (explicit missing rate preservation when unmatched)
+        r_hi = await generate_nl_quotation_proposal(
+            request=NLQuotationGenerateRequest(
+                prompt_text=(
+                    "100 meter 2.5 sq mm Polycab copper taar chahiye\n"
+                    "5 nag 32A SP MCB Schneider lagana hai\n"
+                    "10 nos Custom Brass Cable Gland\n"
+                    "5% discount, 50% advance"
+                ),
+                use_ai=True,
+                use_semantic_matching=False,
+                include_historical_context=False,
+            ),
+            tenant=tenant,
+            settings=capped_settings,
+            provider=provider,
+            supabase=store,  # type: ignore[arg-type]
+        )
+        results.append(("hi_mixed", r_hi))
+
+        # Case 3: Marathi + spec-vs-quantity + missing qty preservation
+        r_mr = await generate_nl_quotation_proposal(
+            request=NLQuotationGenerateRequest(
+                prompt_text=(
+                    "40 meter 4C 16 sq mm XLPE Armoured Cable Polycab basavne\n"
+                    "10 lights of 20W each\n"
+                    "Polycab copper wire"
+                ),
+                use_ai=True,
+                use_semantic_matching=False,
+                include_historical_context=False,
+            ),
+            tenant=tenant,
+            settings=capped_settings,
+            provider=provider,
+            supabase=store,  # type: ignore[arg-type]
+        )
+        results.append(("mr_mixed", r_mr))
+
+        for label, resp in results:
+            print(f"[EVAL_DETAIL:{label}] " + json.dumps({
+                "extraction_mode": resp.extraction_mode,
+                "detected_languages": resp.detected_languages,
+                "ai_requests_made": resp.ai_requests_made,
+                "ai_total_tokens": resp.ai_total_tokens,
+                "ai_notice": resp.ai_notice,
+                "latency_ms": resp.latency_ms,
+                "commercial_terms": resp.commercial_terms.model_dump(mode="json"),
+                "items": [
+                    {
+                        "name": it.name,
+                        "item_code": it.item_code,
+                        "item_type": it.item_type,
+                        "item_intent": it.item_intent,
+                        "quantity": str(it.quantity) if it.quantity is not None else None,
+                        "unit": it.unit_symbol or it.unit_name,
+                        "unit_price": str(it.unit_price) if it.unit_price is not None else None,
+                        "rate_source": it.rate_source,
+                        "gst_rate": str(it.gst_rate),
+                        "match_status": it.match_status,
+                        "missing_fields": it.missing_fields,
+                    }
+                    for it in resp.items
+                ],
+                "clarifications": [q.prompt for q in resp.clarifications],
+                "warnings": resp.warnings,
+            }, ensure_ascii=False))
+
+        print(f"[EVAL_SUMMARY] model={capped_settings.ai_generation_model} real_calls={provider.calls_made} embed_calls={provider.embed_calls}")
+
+        assert provider.calls_made == 3
+        assert provider.embed_calls == 0
+
+        assert r_en.extraction_mode == "ai_structured", "Unexpected deterministic fallback!"
+        assert len(r_en.items) == 2
+        assert r_en.commercial_terms.gst_pricing_mode == "exclusive"
+        assert r_en.commercial_terms.requested_advance_type == "percentage"
+        assert Decimal(str(r_en.commercial_terms.requested_advance_value)) == Decimal("40.00")
+        assert r_en.commercial_terms.validity_days == 30
+        assert r_en.items[0].quantity == Decimal("100.000") and r_en.items[0].item_code == "CBL-4C16-CU"
+        assert r_en.items[1].quantity == Decimal("5.000") and r_en.items[1].item_code == "MCB-32A-SP-SC"
+
+        assert r_hi.extraction_mode == "ai_structured", "Unexpected deterministic fallback!"
+        assert len(r_hi.items) == 3
+        assert r_hi.commercial_terms.quote_discount_type == "percentage"
+        assert Decimal(str(r_hi.commercial_terms.quote_discount_value)) == Decimal("5.00")
+        assert Decimal(str(r_hi.commercial_terms.requested_advance_value)) == Decimal("50.00")
+        gland = next((i for i in r_hi.items if "gland" in i.name.lower() or "gland" in i.source_text.lower()), None)
+        assert gland is not None and gland.unit_price is None and gland.rate_source == "missing"
+
+        assert r_mr.extraction_mode == "ai_structured", "Unexpected deterministic fallback!"
+        assert len(r_mr.items) == 3
+        assert r_mr.items[0].quantity == Decimal("40.000")
+        assert r_mr.items[1].quantity == Decimal("10.000")  # must NOT extract 20 as qty!
+        assert r_mr.items[2].quantity is None  # missing qty must remain None!
+    finally:
+        await GeminiAIProvider.aclose_all()

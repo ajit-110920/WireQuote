@@ -712,3 +712,76 @@
    - **Consolidated Verification Totals (Preserving Unchanged Stages Across Runs):** **229 automated tests passed (`132` offline pytest + `11` live Supabase pytest + `57` Vitest + `17` mocked Playwright + `12` live Playwright), 0 failed, 0 skipped**, plus `22` migrations & `6` verification scripts passed on PG16+`pgvector`.
    - **Git Exclusions Verified:** `git ls-files "*.env*"` tracks only `.env.example` templates.
    - **Remaining Limitations:** Live automated tests script `AIProvider` embeddings to avoid paid Gemini charges (live `gemini-embedding-001` quality on real contractor wording awaits explicit opt-in run), and real contractor archive files remain un-uploaded. Stopping here without pushing or starting Milestone 4.4.
+
+---
+
+### Milestone 4.4: Natural Language Quotation Builder (Offline Implementation Complete — Ready for Live Verification)
+
+**Status:** Offline Implementation Complete & Verified (Zero New Migrations Required; Uncommitted; Ready for Live Verification)
+**Date:** 2026-12-22
+
+#### Completed Tasks
+
+1. **Backend Extraction, Matching & Calculation Pipeline (`POST /api/v1/quotations/nl-generate`)**
+   - Added strict Pydantic contracts in `backend/app/schemas/nl_quotation.py`.
+   - Implemented `backend/app/services/nl_quotation/parser.py`: multilingual (`en`/`hi`/`mr`/Romanized) detection, deterministic fallback parser, spec-vs-quantity extraction (`2.5 sq mm`, `32A`, `20W`, `4C 16 sq mm`), PII redaction + prompt-injection defense (`sanitize_untrusted_prompt_for_ai`), and large BOQ chunking.
+   - Implemented `backend/app/services/nl_quotation/builder.py`: Gemini structured extraction via `ReliableAIExecutor` with deterministic fallback, active customer resolution (no auto-creation), preserved manual edits across clarifications, single batched Milestone 4.3 catalogue matching call, duplicate/double-charging checks, approved-only Milestone 4.2 historical terminology/scope suggestions (rate text stripped), targeted clarifications, and authoritative `Decimal` financial preview (`quotation_calculator.py` + `amount_in_words.py`; zero auto-persistence or quotation-number consumption).
+   - Fixed `point_wiring` device family precedence in `backend/app/services/catalogue_matching/specs.py` so `Light / Fan Point Wiring Labour` no longer triggers false `LUMINAIRE` vs `CONDUIT` conflicts.
+   - Mounted `POST /api/v1/quotations/nl-generate` in `backend/app/api/routes/quotations.py` gated by `require_quotation_editor` (`owner`/`admin`/`estimator` only).
+
+2. **Frontend Create-with-AI Workspace (`/quotations/ai`)**
+   - Added TypeScript contracts (`frontend/src/types/nlQuotation.ts`) and `generateQuotationFromNL` in `frontend/src/lib/api.ts`.
+   - Created lazy-loaded `frontend/src/pages/NLQuotationBuilderPage.tsx` (`22.99 kB` / `6.62 kB` gzip) routed at `/quotations/ai` in `frontend/src/App.tsx` and linked via **Create with AI** on `frontend/src/pages/QuotationsPage.tsx` for editor roles.
+   - Supports 3 EN/HI/MR example prompts, paste/clear, `AbortController` cancel, customer/terms confirmation, selectable clarification questions preserving manual edits, inline item editing/reordering/add/remove, rate-source badges (`catalogue`, `explicit_user_input`, `manual_entry`, `missing`), separate approved historical suggestions panel, live server-side `calculateQuotationPreview`, and explicit **Review & Create Draft** gate with double-click lock (`savingLockRef`).
+
+3. **Tests & Documentation**
+   - Added `backend/tests/test_nl_quotation.py` (including 54-case synthetic evaluation benchmark with 19 held-out cases), `backend/tests/test_nl_quotation_live.py` (ready to run; zero paid Gemini calls), and opt-in `test_opt_in_live_gemini_nl_quotation_eval` (`@pytest.mark.live_ai`, not executed) in `backend/tests/test_ai_live_opt_in.py`.
+   - Added `frontend/src/pages/NLQuotationBuilderPage.test.tsx`, `POST /api/v1/quotations/nl-generate` mock route in `frontend/e2e/fixtures/mock-backend.ts`, `frontend/e2e/mocked/milestone-4-4-nl-quotation.mocked.spec.ts`, and `frontend/e2e/live/milestone-4-4-nl-quotation.live.spec.ts` (ready to run; deterministic mode).
+   - Created [docs/NATURAL_LANGUAGE_QUOTATION_BUILDER.md](docs/NATURAL_LANGUAGE_QUOTATION_BUILDER.md) and updated [ARCHITECTURE.md](ARCHITECTURE.md) and [PROJECT_REQUIREMENTS.md](PROJECT_REQUIREMENTS.md).
+
+#### Offline Verification & Synthetic Evaluation Results
+
+- **54-Case Synthetic Evaluation Benchmark (`test_nl_quotation.py`, 19 Held-Out Cases, Offline):**
+  - `deterministic_fallback`: `extraction_recall=1.000`, `qty_unit_acc=1.000`, `cat_match_acc=1.000`, `missing_det=1.000`, `held_out_acc=1.000`, `fabricated_rates=0`, `avg_latency_ms=70.67`, `ai_requests=0`, `total_tokens=0`.
+  - `ai_structured_mocked`: `extraction_recall=1.000`, `qty_unit_acc=0.981`, `cat_match_acc=1.000`, `missing_det=1.000`, `held_out_acc=1.000`, `fabricated_rates=0`, `avg_latency_ms=72.62`, `ai_requests=72`, `total_tokens=17280`.
+- **Offline Regression Suite (`.\scripts\run-all-tests.ps1`, `task-6339`) + Targeted Mocked E2E Rerun (`task-6367`):**
+  - **Backend Offline `pytest` (`-m "not live_supabase and not live_ai"`):** **136 passed, 17 deselected, 0 failed** (`43.08s`).
+  - **Frontend Lint (`oxlint`):** **0 errors, 1 warning** (`NLQuotationBuilderPage.tsx:418`).
+  - **Frontend Unit/Integration (`vitest run`):** **18 files, 58 tests passed, 0 failed, 0 skipped**.
+  - **Frontend Production Build (`tsc -b && vite build`):** **Succeeded** (`2.07s`; `NLQuotationBuilderPage` chunk `22.99 kB` / `6.62 kB` gzip).
+  - **Playwright Chromium Mocked E2E (`chromium-mocked`):** **17 passed** in initial run + **1 targeted rerun passed** (`milestone-4-4-nl-quotation.mocked.spec.ts` in `4.7s` after moving the mock handler ahead of `/api/v1/quotations/` in `mock-backend.ts`) = **18/18 passed, 0 failed, 0 skipped**.
+- **Git Exclusions Verified:** `git ls-files "*.env*"` tracks only `.env.example` templates.
+- **Not Executed (By Constraint):** Remote SQL (none needed), live Supabase tests (`test_nl_quotation_live.py`, `milestone-4-4-nl-quotation.live.spec.ts`), paid Gemini calls (`test_opt_in_live_gemini_nl_quotation_eval`), Git commit/push, and Milestone 4.5.
+
+#### Migration 0023, Quality Hardening & Final Live Verification (2026-12-23)
+
+**Status:** Completed & Live-Verified (Migrations `0001`–`0023` Applied & Verified on PG16+`pgvector` and Live Supabase; **242 Automated Tests Passed**; Ready for Commit — Pending Approval)
+
+- **Quality Fixes Applied:**
+  - Fixed `oxlint` `set-state-in-effect` warning in `NLQuotationBuilderPage.tsx` (now **0 warnings, 0 errors**).
+  - Fixed false `WIR-4.0-CU` semantic match on `Custom Brass Cable Gland` via `cable_gland`/`lug` families in `specs.py` and incompatible-unit preservation in `builder.py`, raising `ai_structured_mocked` qty/unit accuracy from `0.981` to **`1.000`** (`1.000` across all 54-case metrics).
+  - Fixed `>100`-item BOQ `ValidationError` crash by batching Milestone 4.3 calls in chunks of `<=100`.
+  - Fixed bottom-of-BOQ commercial terms merging across chunks, comma-joined pure commercial footer skipping in `parser.py`, `model_number` inclusion, selective tax-conflict clearing, user-added custom item preservation, and `Partial Estimate (X incomplete)` labeling in the UI.
+- **Additive Migration `0023_quotation_draft_idempotency.sql` (Applied Remotely + PG16 Verified):**
+  - Added `public.quotation_draft_idempotency_keys` (RLS enabled, `SELECT`-only grant) and `public.save_quotation_draft_idempotent(...)` (`SECURITY DEFINER SET search_path = ''`, advisory transaction lock, authoritative DB-side `extensions.digest` SHA-256 hash).
+  - Fixed live concurrency bug caught by `test_live_quotation_draft_idempotency_0023`: FastAPI now derives deterministic `uuid5(client_request_id, ...)` IDs for new sections/items so concurrent retries compute identical DB-side SHA-256 hashes (eliminating false `409 Conflict`).
+  - Added user-scoped `sessionStorage` UUID persistence (`frontend/src/lib/idempotency.ts`, cleared on `signOut()`) wired into both `NLQuotationBuilderPage.tsx` and `QuotationEditorPage.tsx`.
+- **PG16 + `pgvector` Docker Verification (`.\scripts\verify-migrations-pg16.ps1`):** **23 migrations & 7 verification scripts passed (`1m33s`)**.
+- **Consolidated Full Regression Suite (`.\scripts\run-all-tests.ps1 -IncludeLiveE2E` + Targeted Reruns):**
+  - **Stage `1/7` Backend Offline `pytest`:** **138 passed, 18 deselected, 0 failed** (`55.96s`).
+  - **Stage `2/7` Frontend Lint (`oxlint`):** **0 warnings, 0 errors**.
+  - **Stage `3/7` Frontend Unit/Integration (`vitest run`):** **18 files, 58 tests passed, 0 failed**.
+  - **Stage `4/7` Frontend Production Build:** **Succeeded** (`2.03s`).
+  - **Stage `5/7` Backend Live `pytest` (`all live_supabase suites`):** **13 passed, 143 deselected, 0 failed** (`332.29s` — including `test_nl_quotation_live.py` + `test_live_quotation_draft_idempotency_0023`).
+  - **Stage `6/7` Playwright `chromium-mocked`:** **19 passed** in full run + **1 targeted rerun passed** (`milestone-4-2-knowledge-base.mocked.spec.ts` in `8.9s` after 60s CPU timeout) = **20/20 passed, 0 failed**.
+  - **Stage `7/7` Playwright `chromium-live`:** **13/13 passed, 0 failed** (`9.2m` — including `milestone-4-4-nl-quotation.live.spec.ts` with interrupted `503` recovery, reload persistence, PDF & Word DOCX downloads, and archive cleanup).
+  - **Consolidated Total:** **242 automated tests passed (`138` offline pytest + `58` Vitest + `13` live pytest + `20` mocked Playwright + `13` live Playwright), 0 failed, 0 skipped**.
+- **Final Pre-Commit Safety Hardening (2026-12-23):**
+  - Preserved product nouns (`"20W lights"`, `qty=10`) in `parser.py` and added `wattage_w` (`20W` vs `40W`) hard-conflict detection in `specs.py`.
+  - Context-disambiguated Marathi/Hindi install verbs (`basavne`, `lagana hai`, etc.) with named materials as `combined` requiring `supply_vs_install` clarification; prevented `service`-only items from receiving material selling prices; prevented `combined` items from silently applying material-only rates as combined material+labour rates; blocked **Review & Create Draft** in `NLQuotationBuilderPage.tsx` whenever `unconfirmedItemsCount > 0`.
+- **Real Gemini Evaluation Results (`gemini-4-hydrogen`, `ai_max_retries=0`, `embed_calls=0`, historical retrieval disabled):**
+  - **`en_boq` (English commercial BOQ):** **PASSED (`ai_structured`)** — `2/2` exact items (`CBL-4C16-CU` `100.000 Mtr`, `MCB-32A-SP-SC` `5.000 Nos`), `exclusive` GST, `40%` advance, `30` days validity, `0` fabricated values (`8,375.21 ms`, **`3,383` tokens**).
+  - **`hi_mixed` (Hindi / Hinglish mixed):** **PASSED (`ai_structured`)** — `3/3` items (`WIR-2.5-CU-PC` `100.000 Mtr`, `MCB-32A-SP-SC` `5.000 Nos` flagged `ambiguous`/`combined`, `Custom Brass Cable Gland` `10.000 Nos` kept `unmatched`/`rate_source="missing"`), `5%` discount, `50%` advance, `0` fabricated rates (`4,557.61 ms`, **`3,119` tokens**).
+  - **`mr_mixed` (Marathi mixed):** Provider returned transient `temporarily unavailable` on both attempts (1 initial + 1 approved retry, `0` tokens returned, `3.27s`–`7.32s`). Graceful `deterministic_fallback` succeeded cleanly (`40 Mtr` `combined` + scope clarification, `10 Nos` `"20W lights"` unmatched, missing qty/rating wire flagged `ambiguous`). **Real Gemini Marathi (`ai_structured`) evaluation is pending and tracked for Milestone 4.7.**
+  - **Actual observed Gemini token consumption:** **`6,502` total tokens** across the 2 successful calls (`3,383` + `3,119`; ~3.1k–3.4k tokens/call due to `thinking_level="low"` + structured JSON schema overhead).
+- **Remaining / Not Executed:** Real Marathi Gemini evaluation (deferred to Milestone 4.7), real contractor document uploads, and Milestone 4.5.

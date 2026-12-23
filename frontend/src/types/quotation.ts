@@ -77,6 +77,7 @@ export interface QuotationPreviewPayload {
 
 export interface QuotationDraftSavePayload {
   customer_id: string
+  client_request_id?: string | null
   expected_version?: number | null
   refresh_customer_snapshot?: boolean
   title: string

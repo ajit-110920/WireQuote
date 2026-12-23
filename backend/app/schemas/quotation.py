@@ -223,6 +223,7 @@ class QuotationDraftSaveRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     customer_id: UUID
+    client_request_id: UUID | None = Field(default=None)
     expected_version: int | None = Field(default=None, ge=1)
     refresh_customer_snapshot: bool = False
     title: str = Field(min_length=1, max_length=200)
