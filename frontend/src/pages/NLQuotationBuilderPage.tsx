@@ -7,13 +7,17 @@ import { Card } from '@/components/ui/Card'
 import { Input } from '@/components/ui/Input'
 import { useAuth } from '@/context/auth-context'
 import { useTenant } from '@/context/tenant-context'
+import { RateSuggestionBadgeCard } from '@/components/quotations/RateSuggestionPanel'
 import {
   ApiError,
   calculateQuotationPreview,
   createQuotationDraft,
   fetchCustomers,
   generateQuotationFromNL,
+  recordRateFeedback,
+  suggestRates,
 } from '@/lib/api'
+import type { RateSuggestionResult } from '@/types/rateSuggestion'
 import {
   clearPendingDraftRequestId,
   getOrCreatePendingDraftRequestId,
@@ -163,6 +167,10 @@ function NLQuotationWorkspace({
   const [items, setItems] = useState<NLProposalItem[]>([])
   const [clarificationDrafts, setClarificationDrafts] = useState<Record<string, string>>({})
   const [calcPreview, setCalcPreview] = useState<QuotationPreviewResponse | null>(null)
+  const [rateSuggestions, setRateSuggestions] = useState<Record<number, RateSuggestionResult>>({})
+  const [rateUndoMap, setRateUndoMap] = useState<Record<number, { rate: string | null; source: NLProposalItem['rate_source'] }>>({})
+  const [suggestingRates, setSuggestingRates] = useState(false)
+  const [showBulkRateConfirm, setShowBulkRateConfirm] = useState(false)
 
   const [generating, setGenerating] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -346,6 +354,129 @@ function NLQuotationWorkspace({
       next[target] = tmp
       return next
     })
+  }
+
+  const handleSuggestRates = async (onlyIdx?: number) => {
+    const targets = onlyIdx !== undefined ? [{ it: items[onlyIdx], idx: onlyIdx }] : items.map((it, idx) => ({ it, idx }))
+    if (targets.length === 0) return
+    setSuggestingRates(true)
+    setError(null)
+    try {
+      const res = await suggestRates(accessToken, companyId, {
+        items: targets.map(({ it, idx }) => ({
+          query_index: idx,
+          item_type: it.item_intent === 'combined' ? 'combined' : it.item_type,
+          catalogue_item_id: it.material_id || it.service_id || null,
+          description: it.name,
+          unit: it.unit_symbol || it.unit_name,
+          quantity: it.quantity,
+          currency_code: currencyCode,
+          current_rate: it.unit_price,
+          scope_confirmed: it.item_intent !== 'combined',
+        })),
+      })
+      setRateSuggestions((prev) => {
+        const next = { ...prev }
+        for (const r of res.results) next[r.query_index] = r
+        return next
+      })
+    } catch (err: unknown) {
+      setError(err instanceof ApiError ? err.message : 'Unable to generate rate suggestions.')
+    } finally {
+      setSuggestingRates(false)
+    }
+  }
+
+  const handleAcceptRate = (idx: number, rate: string, res: RateSuggestionResult) => {
+    const prevIt = items[idx]
+    if (!prevIt) return
+    setRateUndoMap((prev) => ({
+      ...prev,
+      [idx]: { rate: prevIt.unit_price, source: prevIt.rate_source },
+    }))
+    updateItem(idx, {
+      unit_price: rate,
+      rate_source: 'manual_entry',
+      missing_fields: prevIt.missing_fields.filter((f) => f !== 'rate'),
+    })
+    void recordRateFeedback(accessToken, companyId, {
+      item_type: res.item_type,
+      catalogue_item_id: res.catalogue_item_id,
+      decision: 'accepted',
+      suggested_rate: res.suggested_rate,
+      chosen_rate: rate,
+      currency_code: currencyCode,
+      confidence_category: res.confidence_category,
+      evidence_count: res.comparable_evidence_count,
+    }).catch(() => undefined)
+  }
+
+  const handleUndoRate = (idx: number) => {
+    const prevState = rateUndoMap[idx]
+    if (!prevState) return
+    updateItem(idx, { unit_price: prevState.rate, rate_source: prevState.source })
+    setRateUndoMap((prev) => {
+      const next = { ...prev }
+      delete next[idx]
+      return next
+    })
+  }
+
+  const handleDismissRate = (idx: number, res: RateSuggestionResult) => {
+    setRateSuggestions((prev) => {
+      const next = { ...prev }
+      delete next[idx]
+      return next
+    })
+    void recordRateFeedback(accessToken, companyId, {
+      item_type: res.item_type,
+      catalogue_item_id: res.catalogue_item_id,
+      decision: 'dismissed',
+      suggested_rate: res.suggested_rate,
+      currency_code: currencyCode,
+      confidence_category: res.confidence_category,
+      evidence_count: res.comparable_evidence_count,
+    }).catch(() => undefined)
+  }
+
+  const eligibleBulkRateTargets = useMemo(() => {
+    return Object.entries(rateSuggestions)
+      .map(([k, res]) => ({ idx: Number(k), res, item: items[Number(k)] }))
+      .filter(
+        ({ res, item }) =>
+          item &&
+          !res.scope_blocked &&
+          res.suggested_rate !== null &&
+          item.item_intent !== 'combined' &&
+          item.rate_source !== 'manual_entry' &&
+          item.unit_price !== res.suggested_rate,
+      )
+  }, [items, rateSuggestions])
+
+  const bulkImpactSummary = useMemo(() => {
+    let before = 0
+    let after = 0
+    for (const { item, res } of eligibleBulkRateTargets) {
+      const q = Number(item.quantity ?? 0)
+      if (!Number.isFinite(q) || q <= 0) continue
+      before += q * Number(item.unit_price ?? 0)
+      after += q * Number(res.suggested_rate ?? 0)
+    }
+    return {
+      count: eligibleBulkRateTargets.length,
+      before: before.toFixed(2),
+      after: after.toFixed(2),
+      delta: (after - before).toFixed(2),
+    }
+  }, [eligibleBulkRateTargets])
+
+  const handleConfirmBulkAcceptRates = () => {
+    for (const { idx, res } of eligibleBulkRateTargets) {
+      if (res.suggested_rate) {
+        handleAcceptRate(idx, res.suggested_rate, res)
+      }
+    }
+    setShowBulkRateConfirm(false)
   }
 
   const addBlankCustomItem = () => {
@@ -877,10 +1008,61 @@ function NLQuotationWorkspace({
                   {customCount} custom
                 </p>
               </div>
-              <Button type="button" variant="outline" size="sm" onClick={addBlankCustomItem}>
-                + Add Custom Item
-              </Button>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={suggestingRates || items.length === 0}
+                  onClick={() => void handleSuggestRates()}
+                >
+                  {suggestingRates ? 'Suggesting Rates...' : 'Suggest Rates (Bulk)'}
+                </Button>
+                {eligibleBulkRateTargets.length > 0 && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={() => setShowBulkRateConfirm(true)}
+                  >
+                    Apply {eligibleBulkRateTargets.length} Suggested Rate(s)
+                  </Button>
+                )}
+                <Button type="button" variant="outline" size="sm" onClick={addBlankCustomItem}>
+                  + Add Custom Item
+                </Button>
+              </div>
             </div>
+
+            {showBulkRateConfirm && (
+              <div
+                data-testid="nl-bulk-rate-confirm"
+                className="rounded-lg border border-indigo-200 bg-indigo-50 p-3 text-xs space-y-2"
+              >
+                <p className="font-semibold text-indigo-950">
+                  Confirm applying {bulkImpactSummary.count} suggested rate(s)?
+                </p>
+                <p className="text-indigo-900">
+                  Estimated line subtotal impact: {formatMoney(bulkImpactSummary.before, currencyCode)} →{' '}
+                  <strong>{formatMoney(bulkImpactSummary.after, currencyCode)}</strong> (delta{' '}
+                  {Number(bulkImpactSummary.delta) >= 0 ? '+' : ''}
+                  {formatMoney(bulkImpactSummary.delta, currencyCode)}). Manually entered rates and unresolved
+                  supply-vs-labour items are preserved.
+                </p>
+                <div className="flex gap-2">
+                  <Button type="button" size="sm" onClick={handleConfirmBulkAcceptRates}>
+                    Confirm Apply Rates
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setShowBulkRateConfirm(false)}
+                  >
+                    Cancel
+                  </Button>
+                </div>
+              </div>
+            )}
 
             <div className="space-y-3">
               {items.map((it, idx) => {
@@ -905,6 +1087,15 @@ function NLQuotationWorkspace({
                         </span>
                       </div>
                       <div className="flex items-center gap-1">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={suggestingRates}
+                          onClick={() => void handleSuggestRates(idx)}
+                        >
+                          Suggest Rate
+                        </Button>
                         {it.requires_confirmation && it.quantity !== null && it.unit_price !== null && (
                           <Button
                             type="button"
@@ -1018,6 +1209,16 @@ function NLQuotationWorkspace({
                       </div>
                     </div>
 
+                    {rateSuggestions[idx] && (
+                      <RateSuggestionBadgeCard
+                        result={rateSuggestions[idx]}
+                        currencyCode={currencyCode}
+                        canUndo={Boolean(rateUndoMap[idx])}
+                        onAccept={(rate) => handleAcceptRate(idx, rate, rateSuggestions[idx])}
+                        onUndo={() => handleUndoRate(idx)}
+                        onDismiss={() => handleDismissRate(idx, rateSuggestions[idx])}
+                      />
+                    )}
                     <p className="text-[11px] text-slate-500">Source: {it.source_text}</p>
                     {it.warnings.length > 0 && (
                       <div className="rounded bg-amber-50 border border-amber-200 px-2 py-1 text-[11px] text-amber-900">

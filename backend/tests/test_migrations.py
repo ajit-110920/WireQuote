@@ -50,6 +50,12 @@ AUDIT_0023_FILE = (
 VERIFICATION_0023_FILE = (
     REPO_ROOT / "supabase" / "verification" / "verify_0023_quotation_draft_idempotency.sql"
 )
+AUDIT_0024_FILE = (
+    REPO_ROOT / "supabase" / "verification" / "audit_rate_suggestions_pre_0024.sql"
+)
+VERIFICATION_0024_FILE = (
+    REPO_ROOT / "supabase" / "verification" / "verify_0024_rate_suggestions.sql"
+)
 
 
 def test_migration_files_exist_in_order() -> None:
@@ -77,6 +83,7 @@ def test_migration_files_exist_in_order() -> None:
         "0021_historical_review_chunk_invalidation.sql",
         "0022_catalogue_matching.sql",
         "0023_quotation_draft_idempotency.sql",
+        "0024_rate_suggestions_feedback.sql",
     ]
     for filename in expected:
         assert (MIGRATIONS_DIR / filename).is_file(), f"Missing {filename}"
@@ -786,6 +793,17 @@ def test_0023_quotation_draft_idempotency_invariants() -> None:
     assert "IDEMPOTENCY_CONFLICT" in m0023
     assert "ROLLBACK;" in verify_0023
     assert "to_regclass('public.quotation_draft_idempotency_keys')" in audit_0023
+
+
+def test_0024_rate_suggestions_invariants() -> None:
+    m0024 = (MIGRATIONS_DIR / "0024_rate_suggestions_feedback.sql").read_text(encoding="utf-8")
+    assert "company_rate_settings" in m0024
+    assert "rate_suggestion_feedback" in m0024
+    assert "upsert_company_rate_settings" in m0024
+    assert "record_rate_suggestion_feedback" in m0024
+    assert "SET search_path = ''" in m0024
+    assert "ROLLBACK;" in VERIFICATION_0024_FILE.read_text(encoding="utf-8")
+    assert "to_regclass('public.rate_suggestion_feedback')" in AUDIT_0024_FILE.read_text(encoding="utf-8")
 
 
 def test_sql_migrations_and_verification_parse_with_libpg_query() -> None:

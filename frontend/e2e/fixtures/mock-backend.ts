@@ -3831,6 +3831,174 @@ export async function installMockBackend(
       }
     }
 
+    if (pathname.startsWith('/api/v1/rates/')) {
+      const companyId = request.headers()['x-company-id']
+      if (!companyId) {
+        await fulfillJson(route, 400, { detail: 'X-Company-ID required' })
+        return
+      }
+      const membership = state.memberships.find(
+        (m) => m.company_id === companyId && m.is_active,
+      )
+      if (!membership) {
+        await fulfillJson(route, 403, { detail: 'Forbidden' })
+        return
+      }
+      const isAdmin = ['owner', 'admin'].includes(membership.role)
+      const isEditor = ['owner', 'admin', 'estimator'].includes(membership.role)
+
+      if (pathname === '/api/v1/rates/settings' && request.method() === 'GET') {
+        if (!isAdmin) {
+          await fulfillJson(route, 403, { detail: 'Admin required' })
+          return
+        }
+        await fulfillJson(route, 200, {
+          company_id: companyId,
+          target_gross_margin_pct: '25.00',
+          stale_evidence_days: 365,
+          updated_at: '2026-12-24T00:00:00Z',
+        })
+        return
+      }
+
+      if (pathname === '/api/v1/rates/feedback' && request.method() === 'POST') {
+        if (!isEditor) {
+          await fulfillJson(route, 403, { detail: 'Editor required' })
+          return
+        }
+        await fulfillJson(route, 201, {
+          id: 'fb-00000000-0000-4000-8000-000000000001',
+          status: 'recorded',
+        })
+        return
+      }
+
+      if (pathname === '/api/v1/rates/suggest' && request.method() === 'POST') {
+        if (!isEditor) {
+          await fulfillJson(route, 403, { detail: 'Editor required' })
+          return
+        }
+        const body = request.postDataJSON() as {
+          items: Array<{
+            query_index: number
+            item_type: string
+            catalogue_item_id?: string | null
+            description: string
+            unit?: string | null
+            currency_code?: string
+            current_rate?: string | null
+            scope_confirmed?: boolean
+          }>
+        }
+        const results = (body.items || []).map((it) => {
+          const mat = it.catalogue_item_id
+            ? state.materials.find((m) => m.id === it.catalogue_item_id)
+            : null
+          const sug = mat ? '465.00' : '465.00'
+          return {
+            query_index: it.query_index,
+            item_type: it.item_type,
+            catalogue_item_id: it.catalogue_item_id ?? null,
+            description: it.description,
+            currency_code: it.currency_code ?? 'INR',
+            normalized_unit: it.unit ?? 'mtr',
+            suggested_rate: it.scope_confirmed === false ? null : sug,
+            suggested_range_low: it.scope_confirmed === false ? null : '455.00',
+            suggested_range_high: it.scope_confirmed === false ? null : '470.00',
+            catalogue_rate: mat?.selling_price ?? '450.00',
+            current_quotation_rate: it.current_rate ?? null,
+            historical_median: it.scope_confirmed === false ? null : '462.50',
+            weighted_median: it.scope_confirmed === false ? null : sug,
+            latest_comparable_rate: it.scope_confirmed === false ? null : '470.00',
+            comparable_evidence_count: it.scope_confirmed === false ? 0 : 3,
+            accepted_evidence_count: it.scope_confirmed === false ? 0 : 2,
+            outlier_count: 0,
+            stale_evidence_count: 0,
+            confidence_category:
+              it.scope_confirmed === false ? 'insufficient_evidence' : 'high',
+            evidence_oldest_date: '2026-09-01',
+            evidence_latest_date: '2026-12-01',
+            price_movement_pct: '3.30',
+            catalogue_vs_historical_pct: '-2.70',
+            scope_blocked: it.scope_confirmed === false,
+            requires_manual_rate: it.scope_confirmed === false,
+            reasons:
+              it.scope_confirmed === false
+                ? []
+                : ['Weighted median of 3 comparable rate(s) (2 accepted quotation(s)).'],
+            warnings:
+              it.scope_confirmed === false
+                ? ['Unresolved scope blocks automatic rate recommendation.']
+                : [],
+            evidence:
+              it.scope_confirmed === false
+                ? []
+                : [
+                    {
+                      source_type: 'accepted_quotation',
+                      source_id: 'q-mock-1',
+                      source_reference: 'WQ-26-27-0010',
+                      evidence_date: '2026-12-01',
+                      description: it.description,
+                      unit: it.unit ?? 'Mtr',
+                      quantity: '100',
+                      normalized_unit_rate: '470.00',
+                      original_unit_rate: '470.00',
+                      currency_code: it.currency_code ?? 'INR',
+                      status_reliability_label: 'Accepted customer quotation',
+                      spec_similarity: 1,
+                      recency_weight: 0.92,
+                      total_weight: 0.92,
+                      is_outlier: false,
+                      is_stale: false,
+                      notes: [],
+                    },
+                  ],
+            rejected_evidence: [],
+            trend_points: [
+              {
+                evidence_date: '2026-09-01',
+                normalized_unit_rate: '455.00',
+                source_type: 'issued_quotation',
+              },
+              {
+                evidence_date: '2026-12-01',
+                normalized_unit_rate: '470.00',
+                source_type: 'accepted_quotation',
+              },
+            ],
+            profitability: isAdmin && mat?.purchase_price
+              ? {
+                  known_cost: mat.purchase_price,
+                  cost_source: 'material_purchase_price',
+                  suggested_gross_profit: '255.00',
+                  suggested_gross_margin_pct: '54.84',
+                  suggested_markup_pct: '121.43',
+                  target_gross_margin_pct: '25.00',
+                  target_margin_price: '280.00',
+                  below_cost_warning: false,
+                  current_rate_below_cost_warning: false,
+                }
+              : null,
+          }
+        })
+        await fulfillJson(route, 200, {
+          company_id: companyId,
+          total_items: results.length,
+          covered_items_count: results.filter((r) => r.suggested_rate !== null).length,
+          insufficient_evidence_count: results.filter(
+            (r) => r.confidence_category === 'insufficient_evidence',
+          ).length,
+          scope_blocked_count: results.filter((r) => r.scope_blocked).length,
+          db_queries_executed: 4,
+          ai_requests_made: 0,
+          latency_ms: 4.2,
+          results,
+        })
+        return
+      }
+    }
+
     if (pathname.startsWith('/api/v1/catalogue/match')) {
       const companyId = request.headers()['x-company-id']
       if (!companyId) {

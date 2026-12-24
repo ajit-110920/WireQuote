@@ -6,7 +6,8 @@ param(
         "verify_0019_historical_worker_security_hardening.sql",
         "verify_0021_historical_review_chunk_invalidation.sql",
         "verify_0022_catalogue_matching.sql",
-        "verify_0023_quotation_draft_idempotency.sql"
+        "verify_0023_quotation_draft_idempotency.sql",
+        "verify_0024_rate_suggestions.sql"
     ),
     [string]$PostgresImage = "pgvector/pgvector:pg16",
     [int]$TimeoutSeconds = 180

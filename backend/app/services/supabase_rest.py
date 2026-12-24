@@ -4222,6 +4222,226 @@ class SupabaseRestClient:
         )
         return res if isinstance(res, list) else []
 
+    # ------------------------------------------------------------------
+    # Milestone 4.5 — Intelligent Rate Suggestions (zero N+1, zero PII)
+    # ------------------------------------------------------------------
+
+    async def get_company_rate_settings(
+        self,
+        company_id: UUID,
+        access_token: str,
+    ) -> dict[str, Any] | None:
+        rows = await self._request(
+            "GET",
+            "/company_rate_settings",
+            access_token,
+            params={
+                "company_id": f"eq.{company_id}",
+                "select": "company_id,target_gross_margin_pct,stale_evidence_days,updated_at",
+                "limit": "1",
+            },
+        )
+        if isinstance(rows, list) and rows:
+            return rows[0]
+        return None
+
+    async def upsert_company_rate_settings(
+        self,
+        company_id: UUID,
+        target_gross_margin_pct: Any,
+        stale_evidence_days: int,
+        access_token: str,
+    ) -> dict[str, Any] | None:
+        res = await self._request(
+            "POST",
+            "/rpc/upsert_company_rate_settings",
+            access_token,
+            json_body={
+                "p_company_id": str(company_id),
+                "p_target_gross_margin_pct": (
+                    str(target_gross_margin_pct) if target_gross_margin_pct is not None else None
+                ),
+                "p_stale_evidence_days": stale_evidence_days,
+            },
+        )
+        return res if isinstance(res, dict) else None
+
+    async def record_rate_suggestion_feedback(
+        self,
+        company_id: UUID,
+        quotation_id: UUID | None,
+        item_type: str,
+        catalogue_item_id: UUID | None,
+        decision: str,
+        suggested_rate: Any,
+        chosen_rate: Any,
+        currency_code: str,
+        confidence_category: str,
+        evidence_count: int,
+        access_token: str,
+    ) -> str:
+        res = await self._request(
+            "POST",
+            "/rpc/record_rate_suggestion_feedback",
+            access_token,
+            json_body={
+                "p_company_id": str(company_id),
+                "p_quotation_id": str(quotation_id) if quotation_id else None,
+                "p_item_type": item_type,
+                "p_catalogue_item_id": str(catalogue_item_id) if catalogue_item_id else None,
+                "p_decision": decision,
+                "p_suggested_rate": str(suggested_rate) if suggested_rate is not None else None,
+                "p_chosen_rate": str(chosen_rate) if chosen_rate is not None else None,
+                "p_currency_code": currency_code,
+                "p_confidence_category": confidence_category,
+                "p_evidence_count": evidence_count,
+            },
+        )
+        return str(res)
+
+    async def list_rate_evidence_quotation_items(
+        self,
+        company_id: UUID,
+        access_token: str,
+        exclude_quotation_id: UUID | None = None,
+    ) -> list[dict[str, Any]]:
+        """Batch-fetch eligible quotation line items (non-draft, non-rejected, active, latest revision, zero PII)."""
+        q_params: dict[str, str] = {
+            "company_id": f"eq.{company_id}",
+            "is_active": "eq.true",
+            "is_latest_revision": "eq.true",
+            "status": "in.(accepted,sent)",
+            "select": (
+                "id,quotation_number,status,quotation_date,currency_code,"
+                "gst_pricing_mode,root_quotation_id,revision_number,is_active,"
+                "is_latest_revision,quote_discount_amount,net_before_quote_discount"
+            ),
+            "order": "quotation_date.desc",
+            "limit": "200",
+        }
+        if exclude_quotation_id is not None:
+            q_params["id"] = f"neq.{exclude_quotation_id}"
+
+        quotes = await self._request("GET", "/quotations", access_token, params=q_params)
+        if not isinstance(quotes, list) or not quotes:
+            return []
+
+        q_map: dict[str, dict[str, Any]] = {}
+        for q in quotes:
+            if isinstance(q, dict) and q.get("id"):
+                q_map[str(q["id"])] = q
+
+        q_ids = ",".join(q_map.keys())
+        items = await self._request(
+            "GET",
+            "/quotation_items",
+            access_token,
+            params={
+                "company_id": f"eq.{company_id}",
+                "quotation_id": f"in.({q_ids})",
+                "select": (
+                    "quotation_id,item_type,material_id,service_id,name,description,"
+                    "unit_name,unit_symbol,quantity,unit_price,discount_type,"
+                    "discount_value,gst_rate,line_taxable_amount"
+                ),
+                "limit": "2000",
+            },
+        )
+        if not isinstance(items, list):
+            return []
+
+        out: list[dict[str, Any]] = []
+        for it in items:
+            if not isinstance(it, dict):
+                continue
+            q = q_map.get(str(it.get("quotation_id") or ""))
+            if not q:
+                continue
+            net_before = q.get("net_before_quote_discount")
+            q_disc = q.get("quote_discount_amount")
+            ratio = None
+            try:
+                if net_before and q_disc and float(net_before) > 0 and float(q_disc) > 0:
+                    ratio = str(float(q_disc) / float(net_before))
+            except (TypeError, ValueError):
+                ratio = None
+            out.append(
+                {
+                    **it,
+                    "quotation_number": q.get("quotation_number"),
+                    "quotation_status": q.get("status"),
+                    "quotation_date": q.get("quotation_date"),
+                    "currency_code": q.get("currency_code"),
+                    "gst_pricing_mode": q.get("gst_pricing_mode"),
+                    "root_quotation_id": q.get("root_quotation_id"),
+                    "revision_number": q.get("revision_number"),
+                    "is_active": q.get("is_active"),
+                    "is_latest_revision": q.get("is_latest_revision"),
+                    "quote_discount_ratio": ratio,
+                }
+            )
+        return out
+
+    async def list_rate_evidence_historical_items(
+        self,
+        company_id: UUID,
+        access_token: str,
+    ) -> list[dict[str, Any]]:
+        """Batch-fetch approved historical extraction items (zero customer PII, zero unapproved docs)."""
+        docs = await self._request(
+            "GET",
+            "/historical_documents",
+            access_token,
+            params={
+                "company_id": f"eq.{company_id}",
+                "is_active": "eq.true",
+                "review_status": "eq.approved",
+                "select": "id,source_reference,document_date,review_status,is_active",
+                "order": "document_date.desc.nullslast",
+                "limit": "150",
+            },
+        )
+        if not isinstance(docs, list) or not docs:
+            return []
+
+        doc_map = {str(d["id"]): d for d in docs if isinstance(d, dict) and d.get("id")}
+        d_ids = ",".join(doc_map.keys())
+        items = await self._request(
+            "GET",
+            "/historical_quotation_items",
+            access_token,
+            params={
+                "company_id": f"eq.{company_id}",
+                "document_id": f"in.({d_ids})",
+                "select": (
+                    "document_id,item_category,description,technical_specs,"
+                    "unit_raw,unit_normalized,quantity_normalized,"
+                    "unit_rate_normalized,currency_code,tax_rate_raw"
+                ),
+                "limit": "2000",
+            },
+        )
+        if not isinstance(items, list):
+            return []
+
+        out: list[dict[str, Any]] = []
+        for it in items:
+            if not isinstance(it, dict):
+                continue
+            d = doc_map.get(str(it.get("document_id") or ""))
+            if not d:
+                continue
+            out.append(
+                {
+                    **it,
+                    "source_reference": d.get("source_reference"),
+                    "document_date": d.get("document_date"),
+                    "review_status": d.get("review_status"),
+                    "doc_is_active": d.get("is_active"),
+                }
+            )
+        return out
+
 
 def get_supabase_rest_client(
     settings: Settings = Depends(get_settings),

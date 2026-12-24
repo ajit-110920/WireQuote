@@ -18,6 +18,12 @@ import type {
   CatalogueReindexResponse,
 } from '@/types/catalogueMatch'
 import type {
+  RateFeedbackPayload,
+  RateSettingsResponse,
+  RateSuggestionBatchPayload,
+  RateSuggestionBatchResponse,
+} from '@/types/rateSuggestion'
+import type {
   NLQuotationGeneratePayload,
   NLQuotationProposalResponse,
 } from '@/types/nlQuotation'
@@ -1998,5 +2004,63 @@ export async function generateQuotationFromNL(
     body: payload,
     fallbackError: 'Natural language quotation generation failed',
     signal,
+  })
+}
+
+export async function suggestRates(
+  accessToken: string,
+  companyId: string,
+  payload: RateSuggestionBatchPayload,
+  signal?: AbortSignal,
+): Promise<RateSuggestionBatchResponse> {
+  return requestJson<RateSuggestionBatchResponse>('/api/v1/rates/suggest', {
+    method: 'POST',
+    accessToken,
+    companyId,
+    body: payload,
+    fallbackError: 'Failed to generate rate suggestions',
+    signal,
+  })
+}
+
+export async function recordRateFeedback(
+  accessToken: string,
+  companyId: string,
+  payload: RateFeedbackPayload,
+): Promise<{ id: string; status: string }> {
+  return requestJson<{ id: string; status: string }>('/api/v1/rates/feedback', {
+    method: 'POST',
+    accessToken,
+    companyId,
+    body: payload,
+    fallbackError: 'Failed to record rate feedback',
+  })
+}
+
+export async function fetchRateSettings(
+  accessToken: string,
+  companyId: string,
+  signal?: AbortSignal,
+): Promise<RateSettingsResponse> {
+  return requestJson<RateSettingsResponse>('/api/v1/rates/settings', {
+    method: 'GET',
+    accessToken,
+    companyId,
+    fallbackError: 'Failed to load company rate settings',
+    signal,
+  })
+}
+
+export async function updateRateSettings(
+  accessToken: string,
+  companyId: string,
+  payload: { target_gross_margin_pct: string | null; stale_evidence_days: number },
+): Promise<RateSettingsResponse> {
+  return requestJson<RateSettingsResponse>('/api/v1/rates/settings', {
+    method: 'PATCH',
+    accessToken,
+    companyId,
+    body: payload,
+    fallbackError: 'Failed to update company rate settings',
   })
 }

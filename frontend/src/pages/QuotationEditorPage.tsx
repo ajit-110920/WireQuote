@@ -12,6 +12,7 @@ import {
   CatalogueMatchAssistant,
   type MatchedDraftSelection,
 } from '@/components/quotations/CatalogueMatchAssistant'
+import { RateSuggestionBadgeCard } from '@/components/quotations/RateSuggestionPanel'
 import { QuotationDocumentPreviewModal } from '@/components/quotations/QuotationDocumentPreviewModal'
 import { QuotationDuplicateModal } from '@/components/quotations/QuotationDuplicateModal'
 import { QuotationManagementPanel } from '@/components/quotations/QuotationManagementPanel'
@@ -36,10 +37,13 @@ import {
   fetchQuotationDetail,
   fetchQuotationTemplates,
   fetchServices,
+  recordRateFeedback,
+  suggestRates,
   updateQuotationDraft,
 } from '@/lib/api'
 import type { CustomerResponse } from '@/types/customer'
 import type { MaterialResponse } from '@/types/material'
+import type { RateSuggestionResult } from '@/types/rateSuggestion'
 import type {
   DiscountType,
   GstPricingMode,
@@ -238,6 +242,9 @@ function QuotationEditorWorkspace({
   const [docPreviewMode, setDocPreviewMode] = useState<'standard' | 'balance_statement'>('standard')
   const [duplicateOpen, setDuplicateOpen] = useState(false)
   const [docDownloading, setDocDownloading] = useState<'pdf' | 'docx' | null>(null)
+  const [rateSuggestions, setRateSuggestions] = useState<Record<string, RateSuggestionResult>>({})
+  const [rateUndoMap, setRateUndoMap] = useState<Record<string, string>>({})
+  const [suggestingRates, setSuggestingRates] = useState(false)
 
   const quoteLoadKey = quotationId ? `${companyId}:${quotationId}:${reloadNonce}` : ''
   const initialLoading = Boolean(quotationId) && loadedQuoteKey !== quoteLoadKey
@@ -889,6 +896,41 @@ function QuotationEditorWorkspace({
     return () => controller.abort()
   }, [accessToken, companyId])
 
+  const handleSuggestRatesForDraft = async (targetKey?: string) => {
+    const targetItems = targetKey ? items.filter((it) => it.localKey === targetKey) : items
+    if (targetItems.length === 0) return
+    setSuggestingRates(true)
+    setSaveError(null)
+    try {
+      const res = await suggestRates(accessToken, companyId, {
+        exclude_quotation_id: quotationId ?? null,
+        items: targetItems.map((it, idx) => ({
+          query_index: idx,
+          item_type: it.item_type,
+          catalogue_item_id: it.material_id || it.service_id || null,
+          description: it.name || 'Electrical Item',
+          unit: it.unit_symbol || it.unit_name,
+          quantity: it.quantity || null,
+          currency_code: currencyCode,
+          current_rate: it.unit_price || null,
+          scope_confirmed: true,
+        })),
+      })
+      setRateSuggestions((prev) => {
+        const next = { ...prev }
+        for (const r of res.results) {
+          const matchedItem = targetItems[r.query_index]
+          if (matchedItem) next[matchedItem.localKey] = r
+        }
+        return next
+      })
+    } catch (err: unknown) {
+      setSaveError(err instanceof ApiError ? err.message : 'Unable to fetch rate suggestions.')
+    } finally {
+      setSuggestingRates(false)
+    }
+  }
+
   const handleDownloadSavedDocument = async (format: 'pdf' | 'docx') => {
     if (!quotationId || isDirty) return
     setSaveError(null)
@@ -1248,6 +1290,15 @@ function QuotationEditorWorkspace({
             <div className="flex flex-wrap gap-2">
               <Button type="button" variant="outline" size="sm" onClick={handleAddSection}>
                 Add Section
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={isReadOnly || suggestingRates || items.length === 0}
+                onClick={() => void handleSuggestRatesForDraft()}
+              >
+                {suggestingRates ? 'Suggesting Rates...' : 'Suggest Rates'}
               </Button>
               <Button type="button" size="sm" onClick={handleAddCustomItem}>
                 Add Custom Item
@@ -1703,6 +1754,61 @@ function QuotationEditorWorkspace({
                       />
                     </div>
                   </div>
+
+                  {!isReadOnly && rateSuggestions[item.localKey] && (
+                    <RateSuggestionBadgeCard
+                      result={rateSuggestions[item.localKey]}
+                      currencyCode={currencyCode}
+                      canUndo={rateUndoMap[item.localKey] !== undefined}
+                      onAccept={(rate) => {
+                        setRateUndoMap((prev) => ({
+                          ...prev,
+                          [item.localKey]: item.unit_price,
+                        }))
+                        updateItemField(item.localKey, 'unit_price', rate)
+                        const res = rateSuggestions[item.localKey]
+                        void recordRateFeedback(accessToken, companyId, {
+                          quotation_id: quotationId ?? null,
+                          item_type: res.item_type,
+                          catalogue_item_id: res.catalogue_item_id,
+                          decision: 'accepted',
+                          suggested_rate: res.suggested_rate,
+                          chosen_rate: rate,
+                          currency_code: currencyCode,
+                          confidence_category: res.confidence_category,
+                          evidence_count: res.comparable_evidence_count,
+                        }).catch(() => undefined)
+                      }}
+                      onUndo={() => {
+                        const prevRate = rateUndoMap[item.localKey]
+                        if (prevRate === undefined) return
+                        updateItemField(item.localKey, 'unit_price', prevRate)
+                        setRateUndoMap((prev) => {
+                          const next = { ...prev }
+                          delete next[item.localKey]
+                          return next
+                        })
+                      }}
+                      onDismiss={() => {
+                        const res = rateSuggestions[item.localKey]
+                        setRateSuggestions((prev) => {
+                          const next = { ...prev }
+                          delete next[item.localKey]
+                          return next
+                        })
+                        void recordRateFeedback(accessToken, companyId, {
+                          quotation_id: quotationId ?? null,
+                          item_type: res.item_type,
+                          catalogue_item_id: res.catalogue_item_id,
+                          decision: 'dismissed',
+                          suggested_rate: res.suggested_rate,
+                          currency_code: currencyCode,
+                          confidence_category: res.confidence_category,
+                          evidence_count: res.comparable_evidence_count,
+                        }).catch(() => undefined)
+                      }}
+                    />
+                  )}
 
                   {calcLine && (
                     <div className="flex flex-wrap items-center justify-end gap-4 pt-2 border-t border-slate-100 text-xs text-slate-600">

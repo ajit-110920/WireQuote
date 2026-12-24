@@ -785,3 +785,61 @@
   - **`mr_mixed` (Marathi mixed):** Provider returned transient `temporarily unavailable` on both attempts (1 initial + 1 approved retry, `0` tokens returned, `3.27s`–`7.32s`). Graceful `deterministic_fallback` succeeded cleanly (`40 Mtr` `combined` + scope clarification, `10 Nos` `"20W lights"` unmatched, missing qty/rating wire flagged `ambiguous`). **Real Gemini Marathi (`ai_structured`) evaluation is pending and tracked for Milestone 4.7.**
   - **Actual observed Gemini token consumption:** **`6,502` total tokens** across the 2 successful calls (`3,383` + `3,119`; ~3.1k–3.4k tokens/call due to `thinking_level="low"` + structured JSON schema overhead).
 - **Remaining / Not Executed:** Real Marathi Gemini evaluation (deferred to Milestone 4.7), real contractor document uploads, and Milestone 4.5.
+
+---
+
+### Milestone 4.5: Intelligent Rate Suggestions
+
+**Status:** Completed & Live-Verified (Additive Migration `0024` Applied & Verified on PG16+`pgvector` and Remote Supabase)
+**Date:** 2026-12-24
+
+#### Completed Tasks
+
+1. **Additive Database Schema & Verification (`0024_rate_suggestions_feedback.sql`)**
+   - Created `audit_rate_suggestions_pre_0024.sql` (read-only), `0024_rate_suggestions_feedback.sql` (additive; `0001`–`0023` untouched), and `verify_0024_rate_suggestions.sql` (Part A read-only + Part B transactional `ROLLBACK`).
+   - Added confidential `public.company_rate_settings` (RLS `SELECT` restricted to `is_company_admin`), `public.rate_suggestion_feedback` (isolated from rate evidence to prevent feedback loops), performance indexes on `quotations`/`quotation_items`, and `SECURITY DEFINER SET search_path = ''` RPCs (`upsert_company_rate_settings`, `record_rate_suggestion_feedback`).
+   - Updated `scripts/verify-migrations-pg16.ps1` and `backend/tests/test_migrations.py` (`libpg_query` AST validation + static invariants).
+
+2. **Deterministic Zero-AI Rate Suggestion Engine & API**
+   - Implemented `backend/app/schemas/rate_suggestion.py`, `backend/app/services/rate_suggestions/normalizer.py` (pure `Decimal` GST/discount normalization with authoritative `line_taxable_amount / quantity` preference, safe metric unit conversions, distinct `gross_margin_pct` vs `markup_pct`), `backend/app/services/rate_suggestions/engine.py` (weighted median, MAD outlier downweighting, 180-day recency half-life, status weights `accepted=1.0 > issued=0.65 > approved_historical_doc=0.50`, revision/import dedup, strict spec/conductor/wattage/unit/currency/scope rejection, owner/admin-only `profitability`), and `backend/app/api/routes/rate_suggestions.py` (`/api/v1/rates/suggest`, `/feedback`, `/settings`).
+
+3. **Frontend Integration (`RateSuggestionPanel.tsx`)**
+   - Created `frontend/src/types/rateSuggestion.ts`, client methods in `frontend/src/lib/api.ts`, and reusable `frontend/src/components/quotations/RateSuggestionPanel.tsx` (confidence badge, range, catalogue comparison, compact SVG trend sparkline, **View Evidence**, owner/admin-only profitability & below-cost warning, **Accept Rate / Undo / Dismiss**).
+   - Integrated into both `NLQuotationBuilderPage.tsx` (scope-blocked items cannot auto-receive rates) and `QuotationEditorPage.tsx`.
+
+4. **Measured 78-Case Independent Synthetic Evaluation Benchmark (`test_rate_suggestions.py`)**
+   - `cases=78`, `held_out=24`, **`range_acc=1.000`**, **`conf_acc=1.000`**, **`unsupported=0`**, **`db_queries=4`**, **`ai_calls=0`**, `latency_ms=388.52`.
+   - Large `120`-item BOQ verified with `db_queries_executed <= 5` and `ai_requests_made = 0`.
+   - Three incompatible evidence leaks (`4C 16 Aluminium` vs unspecified conductor, `material` query with labour description, `service` query with material-only cable spec) caught during evaluation and fixed in `engine.py`.
+
+5. **Targeted Verification Results**
+   - `pytest backend\tests\test_rate_suggestions.py -v -s`: **3 passed in `11.17s`** (normalization, RBAC/confidentiality/exclusions, 78-case benchmark + 120-item BOQ).
+   - `pytest backend\tests\test_migrations.py -v`: **26 passed** (including `0024` invariants & `libpg_query` AST check; run alongside initial `task-6833`).
+   - `oxlint` + `tsc -b`: **0 warnings, 0 errors**.
+   - `vitest run src/components/quotations/RateSuggestionPanel.test.tsx`: **2 passed** (`RateSuggestionPanel.test.tsx`).
+   - Playwright `chromium-mocked` (`milestone-4-5-rates.mocked.spec.ts`): **1 passed in `5.9s`**.
+   - **Blocked (Docker daemon stopped):** `.\scripts\verify-migrations-pg16.ps1` could not connect to `dockerDesktopLinuxEngine`.
+   - **Not Executed (By Constraint):** Remote SQL, live Supabase tests (`test_rate_suggestions_live.py`, `milestone-4-5-rates.live.spec.ts`), paid Gemini calls, commit/push, and Milestone 4.6.
+
+#### Pre-Migration PG16 Verification, Complete Offline Regression & Live Verification (2026-12-24)
+
+**Status:** Completed & Live-Verified (Migrations `0001`–`0024` Applied & Verified on PG16+`pgvector` and Remote Supabase; Final Focused Verification Passed)
+
+- **Math Derivation & UX Hardening:**
+  - Verified actual engine math on `[455, 460, 470, 1950]`: `weighted_median=460.00`, unweighted `historical_median=465.00`, `catalogue_vs_historical_pct=-3.23%` (`450.00` vs `465.00`). Fixed `latest_comparable_rate` in `engine.py` to skip outliers (`470.00` instead of `1950.00`).
+  - Added explicit **Bulk Accept Confirmation + Financial Impact Preview** (`before → after` subtotal, delta, manual/scope-blocked preservation) in `NLQuotationBuilderPage.tsx`.
+- **Docker PG16 + `pgvector` Chain (`.\scripts\verify-migrations-pg16.ps1`):** **All 24 migrations & 8 verification scripts passed (`1m01s`, exit code `0`)**.
+- **Complete 5-Stage Offline Regression (`.\scripts\run-all-tests.ps1`, `task-6903`):** **All stages passed in `473.8s` — 224 automated tests passed, 0 failed, 0 skipped**:
+  - Backend Offline `pytest`: **143 passed, 19 deselected, 0 failed** (`112.66s`).
+  - Frontend Lint (`oxlint`): **0 warnings, 0 errors**.
+  - Frontend Unit/Integration (`vitest`): **19 files, 60 passed, 0 failed**.
+  - Frontend Production Build (`tsc -b && vite build`): **Succeeded** (`2.64s`).
+  - Playwright `chromium-mocked`: **21 passed, 0 failed** (`5.0m`, incl. `milestone-4-5-rates.mocked.spec.ts` `7.7s`).
+- **Final Focused E2E Verification (`milestone-4-5-rates.mocked.spec.ts`, `task-6944`):** **1 passed (`13.3s`, `31.0s` total)** — verified **Bulk Accept Confirmation + Financial Impact Preview** preserving manual rate `999.00` on item 2 while updating item 1 to `465.00` (`45,000.00` → `46,500.00`), plus **Manual Quotation Builder (`/quotations/new`)** `Suggest Rates` → `Accept Rate` → `Dismiss`.
+- **Live Supabase Verification (After Remote `0024` Application):**
+  - `pytest backend\tests\test_rate_suggestions_live.py -v -s`: **1 passed in `28.61s`** — owner settings GET/PATCH, estimator `403` on settings, estimator `profitability=None`, feedback RPC `201`, direct PostgREST `rate_suggestion_feedback` `INSERT` rejected (`401`/`403`), cross-tenant `403`, and real Tokyo Supabase batch measurements: **`small_db_q=4` (`1,212.67 ms`)** vs **`big120_db_q=5` (`1,370.5 ms`)** (`ai_requests_made=0`).
+  - Playwright `chromium-live` (`milestone-4-5-rates.live.spec.ts`): **1 passed in `23.5s` (`43.1s` total)**.
+- **Not Executed (By Constraint):** Paid Gemini calls, real contractor document uploads, push to remote, and Milestone 4.6.
+
+6. **Documentation Created/Updated**
+   - Created [docs/INTELLIGENT_RATE_SUGGESTIONS.md](docs/INTELLIGENT_RATE_SUGGESTIONS.md); updated [ARCHITECTURE.md](ARCHITECTURE.md) and [PROJECT_REQUIREMENTS.md](PROJECT_REQUIREMENTS.md).
