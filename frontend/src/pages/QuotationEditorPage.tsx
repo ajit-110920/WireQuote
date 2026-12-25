@@ -1016,6 +1016,15 @@ function QuotationEditorWorkspace({
             Back to Quotations
           </Button>
           {quotationId && (
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => navigate(`/assistant?quotationId=${encodeURIComponent(quotationId)}`)}
+            >
+              Ask AI Assistant
+            </Button>
+          )}
+          {quotationId && (
             <>
               {docTemplates.length > 0 && !isFinalized && (
                 <select

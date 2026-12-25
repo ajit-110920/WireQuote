@@ -10,6 +10,9 @@ import { HealthStatusPage } from '@/pages/HealthStatusPage'
 const AccountPage = lazy(() =>
   import('@/pages/AccountPage').then((m) => ({ default: m.AccountPage })),
 )
+const AssistantPage = lazy(() =>
+  import('@/pages/AssistantPage').then((m) => ({ default: m.AssistantPage })),
+)
 const AuthCallbackPage = lazy(() =>
   import('@/pages/AuthCallbackPage').then((m) => ({ default: m.AuthCallbackPage })),
 )
@@ -118,6 +121,16 @@ export function AppRoutes() {
           <ProtectedRoute>
             <CompanyRequiredRoute>
               <DashboardPage />
+            </CompanyRequiredRoute>
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/assistant"
+        element={
+          <ProtectedRoute>
+            <CompanyRequiredRoute>
+              <AssistantPage />
             </CompanyRequiredRoute>
           </ProtectedRoute>
         }

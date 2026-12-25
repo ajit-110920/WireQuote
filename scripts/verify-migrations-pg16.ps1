@@ -7,7 +7,8 @@ param(
         "verify_0021_historical_review_chunk_invalidation.sql",
         "verify_0022_catalogue_matching.sql",
         "verify_0023_quotation_draft_idempotency.sql",
-        "verify_0024_rate_suggestions.sql"
+        "verify_0024_rate_suggestions.sql",
+        "verify_0025_conversational_assistant.sql"
     ),
     [string]$PostgresImage = "pgvector/pgvector:pg16",
     [int]$TimeoutSeconds = 180
@@ -115,7 +116,7 @@ if ($LASTEXITCODE -ne 0) { throw "Failed to start Docker container $PostgresImag
 try {
     $ready = $false
     for ($i = 0; $i -lt 30; $i++) {
-        & docker exec $Container pg_isready -U postgres *> $null
+        & docker exec $Container pg_isready -h 127.0.0.1 -U postgres *> $null
         if ($LASTEXITCODE -eq 0) { $ready = $true; break }
         Start-Sleep -Seconds 1
     }

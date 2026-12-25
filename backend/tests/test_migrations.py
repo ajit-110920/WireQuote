@@ -56,6 +56,12 @@ AUDIT_0024_FILE = (
 VERIFICATION_0024_FILE = (
     REPO_ROOT / "supabase" / "verification" / "verify_0024_rate_suggestions.sql"
 )
+AUDIT_0025_FILE = (
+    REPO_ROOT / "supabase" / "verification" / "audit_assistant_pre_0025.sql"
+)
+VERIFICATION_0025_FILE = (
+    REPO_ROOT / "supabase" / "verification" / "verify_0025_conversational_assistant.sql"
+)
 
 
 def test_migration_files_exist_in_order() -> None:
@@ -84,6 +90,7 @@ def test_migration_files_exist_in_order() -> None:
         "0022_catalogue_matching.sql",
         "0023_quotation_draft_idempotency.sql",
         "0024_rate_suggestions_feedback.sql",
+        "0025_conversational_assistant.sql",
     ]
     for filename in expected:
         assert (MIGRATIONS_DIR / filename).is_file(), f"Missing {filename}"
@@ -804,6 +811,23 @@ def test_0024_rate_suggestions_invariants() -> None:
     assert "SET search_path = ''" in m0024
     assert "ROLLBACK;" in VERIFICATION_0024_FILE.read_text(encoding="utf-8")
     assert "to_regclass('public.rate_suggestion_feedback')" in AUDIT_0024_FILE.read_text(encoding="utf-8")
+
+
+def test_0025_conversational_assistant_invariants() -> None:
+    m0025 = (MIGRATIONS_DIR / "0025_conversational_assistant.sql").read_text(encoding="utf-8")
+    assert "assistant_conversations" in m0025
+    assert "assistant_messages" in m0025
+    assert "assistant_action_proposals" in m0025
+    assert "assistant_action_executions" in m0025
+    assert "create_assistant_conversation" in m0025
+    assert "append_assistant_turn" in m0025
+    assert "execute_assistant_proposal_atomic" in m0025
+    assert "request_sha256" in m0025
+    assert "private._build_quotation_draft_snapshot" in m0025
+    assert "delete_assistant_conversation" in m0025
+    assert "SET search_path = ''" in m0025
+    assert "ROLLBACK;" in VERIFICATION_0025_FILE.read_text(encoding="utf-8")
+    assert "assistant_conversations" in AUDIT_0025_FILE.read_text(encoding="utf-8")
 
 
 def test_sql_migrations_and_verification_parse_with_libpg_query() -> None:

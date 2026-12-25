@@ -843,3 +843,54 @@
 
 6. **Documentation Created/Updated**
    - Created [docs/INTELLIGENT_RATE_SUGGESTIONS.md](docs/INTELLIGENT_RATE_SUGGESTIONS.md); updated [ARCHITECTURE.md](ARCHITECTURE.md) and [PROJECT_REQUIREMENTS.md](PROJECT_REQUIREMENTS.md).
+
+---
+
+### Milestone 4.6: Conversational AI Assistant
+
+**Status:** Completed & Live-Verified (Migration `0025` Applied & Verified on PG16+`pgvector` and Remote Supabase; Ready for Git Checkpoint)
+**Date:** 2026-12-25
+
+#### Completed Tasks
+
+1. **Additive Database Schema & Verification (`0025_conversational_assistant.sql`)**
+   - Created read-only [audit_assistant_pre_0025.sql](supabase/verification/audit_assistant_pre_0025.sql), additive [0025_conversational_assistant.sql](supabase/migrations/0025_conversational_assistant.sql) (migrations `0001`–`0024` untouched), and [verify_0025_conversational_assistant.sql](supabase/verification/verify_0025_conversational_assistant.sql) (Part A read-only + Part B transactional `ROLLBACK`).
+   - Added private per-`(company_id, user_id)` tables: `assistant_conversations`, `assistant_messages`, `assistant_action_proposals`, and `assistant_action_executions` with strict RLS (`SELECT`-only direct grants) and idempotent/replay-safe `SECURITY DEFINER SET search_path = ''` RPCs (`create_assistant_conversation`, `update_assistant_conversation`, `delete_assistant_conversation`, `append_assistant_turn`, `resolve_assistant_proposal`).
+   - Updated [verify-migrations-pg16.ps1](scripts/verify-migrations-pg16.ps1) and [test_migrations.py](backend/tests/test_migrations.py) (`libpg_query` AST validation + static invariants).
+
+2. **Backend Conversational AI Assistant Engine & API**
+   - Created [assistant.py](backend/app/schemas/assistant.py) (strict Pydantic v2 `extra="forbid"`, allowlisted `AssistantActionType` excluding arbitrary code/SQL/URLs and auto-send/finalize/approve/archive/payment actions).
+   - Created [dispatcher.py](backend/app/services/assistant/dispatcher.py) (deterministic multilingual parser for EN/HI/MR/Hinglish/Roman Marathi including SOV word order e.g. `Discount kadha`, security sanitizer blocking prompt injection/XSS/SQLi/cross-company probes, prohibited auto-action blocker, confidential cost/profitability RBAC guard for `estimator`/`viewer`, multi-turn reference resolver, and `Decimal` preview simulator).
+   - Created [orchestrator.py](backend/app/services/assistant/orchestrator.py) (deterministic-first execution, Milestone 4.5 historical reference enrichment, bounded context snippet, optional `ReliableAIExecutor` structured Gemini fallback minimizing PII/excluding costs & secrets) and mounted [assistant.py](backend/app/api/routes/assistant.py) in [main.py](backend/app/main.py).
+
+3. **Frontend Workspace & Quotation Editor Integration**
+   - Created [assistant.ts](frontend/src/types/assistant.ts), API methods in [api.ts](frontend/src/lib/api.ts), [AssistantProposalCard.tsx](frontend/src/components/assistant/AssistantProposalCard.tsx) (diff table, financial impact, warnings, **Accept / Reject / Undo**, hidden for read-only `viewer`), and lazy split-view [AssistantPage.tsx](frontend/src/pages/AssistantPage.tsx) (`/assistant`, fixing `set-state-in-effect` warnings and new-conversation detail-fetch race).
+   - Added `/assistant` route in [App.tsx](frontend/src/App.tsx), sidebar nav in [DashboardLayout.tsx](frontend/src/components/layout/DashboardLayout.tsx), and **Ask AI Assistant** button in [QuotationEditorPage.tsx](frontend/src/pages/QuotationEditorPage.tsx).
+
+4. **Measured 80-Scenario Evaluation & Verification Results**
+   - `pytest backend\tests\test_assistant.py tests\test_migrations.py -v`: **`test_migrations.py` 27/27 passed** (all 25 migrations + verification SQL parsed by `libpg_query`); **`test_assistant.py` 4 passed, 1 skipped** (`opt_in_live_gemini_assistant_eval` not executed) — **80/80 synthetic scenarios (`1.000` accuracy)**, `0` incorrect action executions, `0` unauthorized disclosures, `0` deterministic AI calls (`5.52s`).
+   - `oxlint`: **0 warnings, 0 errors** (126 files).
+   - `vitest run src/components/assistant/AssistantProposalCard.test.tsx`: **2 passed**.
+   - `tsc -b && vite build`: **Succeeded in `2.70s`** (`AssistantPage` lazy chunk `17.19 kB` / `4.99 kB` gzip).
+   - `.\scripts\verify-migrations-pg16.ps1`: **All 25 migrations & 9 verification scripts passed against real PG16+`pgvector` (`1m56s`)**.
+   - **Pre-Migration Review Hardening & Complete 5-Stage Offline Regression (`.\scripts\run-all-tests.ps1`):** **All stages passed in `401.9s` — 234 automated tests passed, 0 failed, 1 opt-in Gemini test skipped**:
+     - Implemented [executor.py](backend/app/services/assistant/executor.py) for actual `save_quotation_draft_rpc` mutation execution across all action types (`add_items`, `remove_items`, `update_quantity`, `update_rate` preserving manual rates, `change_unit`, `modify_description`, `create_section`, `rename_section`, `reorder_items`, `reorder_sections`, `apply_discount`, `remove_discount`, `configure_gst`, `update_advance`, `update_validity`, `update_payment_terms`, `keep_labour_only`, `translate_descriptions`), exact `undo_snapshot`/`redo_snapshot` columns in `0025_conversational_assistant.sql`, distinct lifecycle statuses (`pending`, `accepted`, `applied`, `saved`, `rejected`, `superseded`, `conflict`, `failed`, `undone`), and real optimistic-concurrency Undo/Redo.
+     - Backend Offline `pytest`: **150 passed, 1 skipped (`opt_in_live_gemini_assistant_eval`), 19 deselected, 0 failed** (`56.82s`).
+     - Frontend Lint (`oxlint`): **0 warnings, 0 errors** (126 files).
+     - Frontend Unit/Integration (`vitest`): **20 files, 62 passed, 0 failed**.
+     - Frontend Production Build (`tsc -b && vite build`): **Succeeded in `1.51s`**.
+     - Playwright `chromium-mocked`: **22 passed, 0 failed** (`4.4m`, incl. `milestone-4-6-assistant.mocked.spec.ts` `14.0s` covering `saved → undo → undone → redo → saved`).
+   - **Transactional Integrity Review Fix (Single-Transaction Atomic RPC):** Replaced the two-step `save_quotation_draft_rpc` + `resolve_assistant_proposal` split in unapplied `0025_conversational_assistant.sql` with **`public.execute_assistant_proposal_atomic`** (advisory xact lock, `request_sha256` replay/conflict check, `can_edit_company_quotations` revalidation, `FOR UPDATE` proposal/quotation locks, DB-derived confidential-free `private._build_quotation_draft_snapshot` excluding `quotation_internal_notes` and internal costs, `save_quotation_draft(...)`, status update, and execution audit in **ONE PostgreSQL transaction**). Fixed replay-vs-version pre-check in [assistant.py](backend/app/api/routes/assistant.py) so network-disconnect retries return `replayed=true` cleanly.
+     - Focused `pytest`: **`test_migrations.py` 27/27 passed** (`libpg_query` AST check on updated `0025`); **`test_assistant.py` 6 passed, 1 skipped** (`11.56s`).
+     - **PG16 + `pgvector` Docker Verification (`.\scripts\verify-migrations-pg16.ps1`):** **All 25 migrations & 9 verification scripts passed (`1m34s`, exit code `0`)**, catching and fixing:
+       1. `private._build_quotation_draft_snapshot` column names aligned to `0008`/`0012` (`validity_date`, `project_name`, `reference_number`, `terms_and_conditions`, `customer_notes`).
+       2. **Data-loss fix:** `save_quotation_draft(..., p_internal_notes => NULL)` wiped existing `quotation_internal_notes.notes`; `execute_assistant_proposal_atomic` now reads and passes existing `notes` strictly inside PostgreSQL across `accept`, `undo`, and `redo` without storing them in snapshots or returning them.
+       3. Hardened `verify-migrations-pg16.ps1` readiness check to `pg_isready -h 127.0.0.1 -U postgres`.
+   - **Live Supabase Verification (After Remote `0025` Application):**
+     - `pytest backend\tests\test_assistant_live.py -v -s`: **1 passed in `39.94s`** — create/list/rename/delete, cross-company `403`, same-company `viewer` isolation (`404`/`403`), Hinglish command, duplicate `client_message_id` replay, concurrent accept race (`[200, 409]`), `client_action_id` payload-mismatch conflict (`409`), atomic `undo` (`v3`) & `redo` (`v4`), confidential `internal_notes` preservation, and zero internal-note leakage in snapshots. Real Tokyo Supabase latencies: `list_ms=773.5`, `create_ms=860.4`, `turn_ms=1545.2`, `concurrent_accept_ms=2207.8`, `ai_calls=0`.
+     - Playwright `chromium-live` ([milestone-4-6-assistant.live.spec.ts](frontend/e2e/live/milestone-4-6-assistant.live.spec.ts)): **1 passed (`37.6s`, `59.5s` total)** — verified all 9 live browser assertions (open draft → Ask AI Assistant → quantity change `100 → 150` → accept `5900.0 → 8850.0` → browser reload persistence → Undo `5900.0` → Redo `8850.0` → **Download PDF** & **Download Word** `200 OK` → company switch context isolation). Fixed reload auto-selection of `initialQuotationId` linked conversation in [AssistantPage.tsx](frontend/src/pages/AssistantPage.tsx) and returning latest actionable proposal (`pending,saved,applied,undone`) in [supabase_rest.py](backend/app/services/supabase_rest.py).
+     - Frontend `oxlint`: **0 warnings, 0 errors** (127 files); `tsc -b && vite build`: **Succeeded in `2.83s`**.
+   - **Not Executed (By Constraint):** Paid Gemini calls, real contractor document uploads, Git commit/push, and Milestone 4.7 (real Marathi Gemini eval + rate-specific export/persistence/undo verification).
+
+5. **Documentation**
+   - Created [docs/CONVERSATIONAL_AI_ASSISTANT.md](docs/CONVERSATIONAL_AI_ASSISTANT.md); updated [ARCHITECTURE.md](ARCHITECTURE.md) and [PROJECT_REQUIREMENTS.md](PROJECT_REQUIREMENTS.md).

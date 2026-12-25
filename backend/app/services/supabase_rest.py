@@ -4442,6 +4442,266 @@ class SupabaseRestClient:
             )
         return out
 
+    # ── Milestone 4.6: Conversational AI Assistant ──────────────────────────
+
+    async def list_assistant_conversations(
+        self,
+        *,
+        company_id: UUID,
+        access_token: str,
+        page: int = 1,
+        page_size: int = 20,
+    ) -> tuple[list[dict[str, Any]], int]:
+        offset = (page - 1) * page_size
+        rows = await self._request(
+            "GET",
+            "/assistant_conversations",
+            access_token,
+            params={
+                "company_id": f"eq.{company_id}",
+                "is_archived": "eq.false",
+                "order": "updated_at.desc",
+                "limit": str(page_size),
+                "offset": str(offset),
+            },
+        )
+        items = rows if isinstance(rows, list) else []
+        return items, len(items) if page == 1 and len(items) < page_size else offset + len(items)
+
+    async def get_assistant_conversation(
+        self,
+        *,
+        company_id: UUID,
+        conversation_id: UUID,
+        access_token: str,
+    ) -> dict[str, Any] | None:
+        rows = await self._request(
+            "GET",
+            "/assistant_conversations",
+            access_token,
+            params={
+                "company_id": f"eq.{company_id}",
+                "id": f"eq.{conversation_id}",
+                "limit": "1",
+            },
+        )
+        if isinstance(rows, list) and rows and isinstance(rows[0], dict):
+            return rows[0]
+        return None
+
+    async def create_assistant_conversation(
+        self,
+        *,
+        company_id: UUID,
+        title: str,
+        preferred_language: str,
+        active_quotation_id: UUID | None,
+        access_token: str,
+    ) -> dict[str, Any] | None:
+        res = await self._request(
+            "POST",
+            "/rpc/create_assistant_conversation",
+            access_token,
+            json_body={
+                "p_company_id": str(company_id),
+                "p_title": title,
+                "p_preferred_language": preferred_language,
+                "p_active_quotation_id": str(active_quotation_id) if active_quotation_id else None,
+            },
+        )
+        return res if isinstance(res, dict) else None
+
+    async def update_assistant_conversation(
+        self,
+        *,
+        company_id: UUID,
+        conversation_id: UUID,
+        title: str | None,
+        preferred_language: str | None,
+        active_quotation_id: UUID | None,
+        clear_active_quotation: bool,
+        is_archived: bool | None,
+        access_token: str,
+    ) -> dict[str, Any] | None:
+        res = await self._request(
+            "POST",
+            "/rpc/update_assistant_conversation",
+            access_token,
+            json_body={
+                "p_company_id": str(company_id),
+                "p_conversation_id": str(conversation_id),
+                "p_title": title,
+                "p_preferred_language": preferred_language,
+                "p_active_quotation_id": str(active_quotation_id) if active_quotation_id else None,
+                "p_clear_active_quotation": clear_active_quotation,
+                "p_is_archived": is_archived,
+            },
+        )
+        return res if isinstance(res, dict) else None
+
+    async def delete_assistant_conversation(
+        self,
+        *,
+        company_id: UUID,
+        conversation_id: UUID,
+        access_token: str,
+    ) -> bool:
+        res = await self._request(
+            "POST",
+            "/rpc/delete_assistant_conversation",
+            access_token,
+            json_body={
+                "p_company_id": str(company_id),
+                "p_conversation_id": str(conversation_id),
+            },
+        )
+        return bool(res)
+
+    async def list_assistant_messages(
+        self,
+        *,
+        company_id: UUID,
+        conversation_id: UUID,
+        access_token: str,
+        limit: int = 100,
+    ) -> list[dict[str, Any]]:
+        rows = await self._request(
+            "GET",
+            "/assistant_messages",
+            access_token,
+            params={
+                "company_id": f"eq.{company_id}",
+                "conversation_id": f"eq.{conversation_id}",
+                "order": "created_at.asc",
+                "limit": str(limit),
+            },
+        )
+        return rows if isinstance(rows, list) else []
+
+    async def get_pending_assistant_proposal(
+        self,
+        *,
+        company_id: UUID,
+        conversation_id: UUID,
+        access_token: str,
+    ) -> dict[str, Any] | None:
+        rows = await self._request(
+            "GET",
+            "/assistant_action_proposals",
+            access_token,
+            params={
+                "company_id": f"eq.{company_id}",
+                "conversation_id": f"eq.{conversation_id}",
+                "status": "in.(pending,saved,applied,undone)",
+                "order": "created_at.desc",
+                "limit": "1",
+            },
+        )
+        if isinstance(rows, list) and rows and isinstance(rows[0], dict):
+            return rows[0]
+        return None
+
+    async def get_assistant_proposal(
+        self,
+        *,
+        company_id: UUID,
+        proposal_id: UUID,
+        access_token: str,
+    ) -> dict[str, Any] | None:
+        rows = await self._request(
+            "GET",
+            "/assistant_action_proposals",
+            access_token,
+            params={
+                "company_id": f"eq.{company_id}",
+                "id": f"eq.{proposal_id}",
+                "limit": "1",
+            },
+        )
+        if isinstance(rows, list) and rows and isinstance(rows[0], dict):
+            return rows[0]
+        return None
+
+    async def append_assistant_turn(
+        self,
+        *,
+        company_id: UUID,
+        conversation_id: UUID,
+        user_content: str,
+        user_language: str | None,
+        client_message_id: UUID | None,
+        assistant_content: str,
+        assistant_payload: dict[str, Any],
+        orchestration_mode: str,
+        context_state: dict[str, Any] | None,
+        proposal_json: dict[str, Any] | None,
+        access_token: str,
+    ) -> dict[str, Any] | None:
+        res = await self._request(
+            "POST",
+            "/rpc/append_assistant_turn",
+            access_token,
+            json_body={
+                "p_company_id": str(company_id),
+                "p_conversation_id": str(conversation_id),
+                "p_user_content": user_content,
+                "p_user_language": user_language,
+                "p_client_message_id": str(client_message_id) if client_message_id else None,
+                "p_assistant_content": assistant_content,
+                "p_assistant_payload": assistant_payload,
+                "p_orchestration_mode": orchestration_mode,
+                "p_context_state": context_state,
+                "p_proposal_json": proposal_json,
+            },
+        )
+        return res if isinstance(res, dict) else None
+
+    async def execute_assistant_proposal_atomic(
+        self,
+        *,
+        company_id: UUID,
+        proposal_id: UUID,
+        client_action_id: UUID,
+        operation: str,
+        expected_quotation_version: int | None,
+        new_header: dict[str, Any] | None,
+        new_sections: list[dict[str, Any]] | None,
+        new_items: list[dict[str, Any]] | None,
+        action_types: list[str],
+        access_token: str,
+    ) -> dict[str, Any] | None:
+        try:
+            res = await self._request(
+                "POST",
+                "/rpc/execute_assistant_proposal_atomic",
+                access_token,
+                json_body={
+                    "p_company_id": str(company_id),
+                    "p_proposal_id": str(proposal_id),
+                    "p_client_action_id": str(client_action_id),
+                    "p_operation": operation,
+                    "p_expected_quotation_version": expected_quotation_version,
+                    "p_new_header": new_header,
+                    "p_new_sections": new_sections,
+                    "p_new_items": new_items,
+                    "p_action_types": action_types,
+                },
+            )
+        except HTTPException as exc:
+            detail_str = str(exc.detail or "")
+            if "IDEMPOTENCY_CONFLICT" in detail_str or "23505" in detail_str:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="This client_action_id was already used with a different request payload.",
+                ) from exc
+            if "40001" in detail_str or "concurrently" in detail_str.lower() or "no longer pending" in detail_str.lower() or "modified after" in detail_str.lower():
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=detail_str,
+                ) from exc
+            raise
+        return res if isinstance(res, dict) else None
+
 
 def get_supabase_rest_client(
     settings: Settings = Depends(get_settings),

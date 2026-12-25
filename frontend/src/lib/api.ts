@@ -24,6 +24,15 @@ import type {
   RateSuggestionBatchResponse,
 } from '@/types/rateSuggestion'
 import type {
+  AssistantConversationDetailResponse,
+  AssistantConversationListResponse,
+  AssistantConversationResponse,
+  AssistantProposalResolveResponse,
+  AssistantSuggestedPromptsResponse,
+  AssistantTurnResponse,
+  PreferredLanguage,
+} from '@/types/assistant'
+import type {
   NLQuotationGeneratePayload,
   NLQuotationProposalResponse,
 } from '@/types/nlQuotation'
@@ -2063,4 +2072,174 @@ export async function updateRateSettings(
     body: payload,
     fallbackError: 'Failed to update company rate settings',
   })
+}
+
+export async function fetchAssistantSuggestedPrompts(
+  accessToken: string,
+  companyId: string,
+  hasQuotation: boolean,
+  signal?: AbortSignal,
+): Promise<AssistantSuggestedPromptsResponse> {
+  return requestJson<AssistantSuggestedPromptsResponse>(
+    `/api/v1/assistant/suggested-prompts?has_quotation=${hasQuotation ? 'true' : 'false'}`,
+    {
+      method: 'GET',
+      accessToken,
+      companyId,
+      fallbackError: 'Failed to load suggested prompts',
+      signal,
+    },
+  )
+}
+
+export async function fetchAssistantConversations(
+  accessToken: string,
+  companyId: string,
+  page = 1,
+  pageSize = 20,
+  signal?: AbortSignal,
+): Promise<AssistantConversationListResponse> {
+  return requestJson<AssistantConversationListResponse>(
+    `/api/v1/assistant/conversations?page=${page}&page_size=${pageSize}`,
+    {
+      method: 'GET',
+      accessToken,
+      companyId,
+      fallbackError: 'Failed to load conversations',
+      signal,
+    },
+  )
+}
+
+export async function createAssistantConversation(
+  accessToken: string,
+  companyId: string,
+  payload: {
+    title?: string
+    preferred_language?: PreferredLanguage
+    active_quotation_id?: string | null
+  },
+): Promise<AssistantConversationResponse> {
+  return requestJson<AssistantConversationResponse>(
+    '/api/v1/assistant/conversations',
+    {
+      method: 'POST',
+      accessToken,
+      companyId,
+      body: payload,
+      fallbackError: 'Failed to create conversation',
+    },
+  )
+}
+
+export async function fetchAssistantConversationDetail(
+  accessToken: string,
+  companyId: string,
+  conversationId: string,
+  signal?: AbortSignal,
+): Promise<AssistantConversationDetailResponse> {
+  return requestJson<AssistantConversationDetailResponse>(
+    `/api/v1/assistant/conversations/${encodeURIComponent(conversationId)}`,
+    {
+      method: 'GET',
+      accessToken,
+      companyId,
+      fallbackError: 'Failed to load conversation',
+      signal,
+    },
+  )
+}
+
+export async function updateAssistantConversation(
+  accessToken: string,
+  companyId: string,
+  conversationId: string,
+  payload: {
+    title?: string
+    preferred_language?: PreferredLanguage
+    active_quotation_id?: string | null
+    clear_active_quotation?: boolean
+    is_archived?: boolean
+  },
+): Promise<AssistantConversationResponse> {
+  return requestJson<AssistantConversationResponse>(
+    `/api/v1/assistant/conversations/${encodeURIComponent(conversationId)}`,
+    {
+      method: 'PATCH',
+      accessToken,
+      companyId,
+      body: payload,
+      fallbackError: 'Failed to update conversation',
+    },
+  )
+}
+
+export async function deleteAssistantConversation(
+  accessToken: string,
+  companyId: string,
+  conversationId: string,
+): Promise<void> {
+  const response = await fetch(
+    `${getApiBaseUrl()}/api/v1/assistant/conversations/${encodeURIComponent(conversationId)}`,
+    {
+      method: 'DELETE',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'X-Company-ID': companyId,
+      },
+    },
+  )
+  if (response.status === 204 || response.ok) {
+    return
+  }
+  const detail = await response.text().catch(() => '')
+  throw new ApiError(response.status, detail || 'Failed to delete conversation')
+}
+
+export async function sendAssistantMessage(
+  accessToken: string,
+  companyId: string,
+  conversationId: string,
+  payload: {
+    message: string
+    preferred_language?: PreferredLanguage | null
+    active_quotation_id?: string | null
+    client_message_id?: string
+    use_ai_fallback?: boolean
+  },
+  signal?: AbortSignal,
+): Promise<AssistantTurnResponse> {
+  return requestJson<AssistantTurnResponse>(
+    `/api/v1/assistant/conversations/${encodeURIComponent(conversationId)}/messages`,
+    {
+      method: 'POST',
+      accessToken,
+      companyId,
+      body: payload,
+      fallbackError: 'Failed to send assistant message',
+      signal,
+    },
+  )
+}
+
+export async function resolveAssistantProposal(
+  accessToken: string,
+  companyId: string,
+  proposalId: string,
+  payload: {
+    action: 'accept' | 'reject' | 'undo' | 'redo'
+    client_action_id: string
+    expected_quotation_version?: number | null
+  },
+): Promise<AssistantProposalResolveResponse> {
+  return requestJson<AssistantProposalResolveResponse>(
+    `/api/v1/assistant/proposals/${encodeURIComponent(proposalId)}/resolve`,
+    {
+      method: 'POST',
+      accessToken,
+      companyId,
+      body: payload,
+      fallbackError: 'Failed to resolve proposal',
+    },
+  )
 }
