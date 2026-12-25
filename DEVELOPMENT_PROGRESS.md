@@ -894,3 +894,65 @@
 
 5. **Documentation**
    - Created [docs/CONVERSATIONAL_AI_ASSISTANT.md](docs/CONVERSATIONAL_AI_ASSISTANT.md); updated [ARCHITECTURE.md](ARCHITECTURE.md) and [PROJECT_REQUIREMENTS.md](PROJECT_REQUIREMENTS.md).
+
+---
+
+### Milestone 4.7: AI Evaluation, Integration Testing & Finalization (Phase 4 Implemented)
+
+**Status:** Completed (Phase 4 Implemented & Verified; Local Git Checkpoint Created)
+**Date:** 2026-12-25
+
+#### Completed Tasks
+
+1. **Exact INR Financial Accuracy & Actual PDF/DOCX Extracted-Text Verification ([test_phase4_final_evaluation.py](backend/tests/test_phase4_final_evaluation.py))**
+   - Verified `100 mtr × ₹50 = ₹5,000.00` (GST `18% = ₹900.00`, Total `₹5,900.00`) → Assistant qty `150 mtr` (`₹7,500.00`, GST `₹1,350.00`, Total `₹8,850.00`) → `5%` pre-GST discount + `30%` advance (Discount `₹375.00`, Taxable `₹7,125.00`, CGST `₹641.25`, SGST `₹641.25`, Total GST `₹1,282.50`, Grand Total `₹8,407.50`, 30% Advance `₹2,522.25`, Paid `₹0.00`, Outstanding `₹8,407.50`, Amount in Words `"Rupees Eight Thousand Four Hundred Seven and Fifty Paise Only"`).
+   - Extracted actual text from **both** rendered PDF (`pypdf`) and DOCX (`python-docx`) files and verified every figure + Amount in Words verbatim.
+2. **Deterministic Leading-Quantity Fix & Held-Out Evaluation**
+   - Fixed [parser.py](backend/app/services/nl_quotation/parser.py) with safe leading countable-noun detection (strictly blocking electrical rating tokens like `32A MCB`, `20W LED light`, `4C 16 sq mm cable`, `2.5 sq mm wire`, `3 phase panel`, and never fabricating units).
+   - Held-out NL deterministic extraction improved from **`3/6` (50.0%) → `6/6` (100.0%)**; spec-only negative cases **`6/6` kept `quantity=None`**; unseen generalization cases **`6/6` (100.0%)**.
+   - Existing `test_nl_quotation.py` 54-case benchmark preserved **`1.000`** across every metric (`fabricated_rates=0`).
+   - Targeted verification (`pytest tests/test_phase4_final_evaluation.py tests/test_nl_quotation.py -v -s`): **9 passed, 1 skipped in `113.39s`**.
+   - Large 120-line BOQ chunking: `0` dropped lines.
+   - Held-out assistant commands: `10/10` (`1.000`), `samples=40`, `median_ms=0.64`, `p95_ms=1.23`, `ai_calls=0`.
+   - **Complete Integrated Live Contractor Workflow ([test_phase4_integrated_live.py](backend/tests/test_phase4_integrated_live.py), Gemini OFF):** **1 passed in `53.80s`** against real Tokyo Supabase — customer → NL generate (`100 mtr` + `15 fan points basavne`, `ai_requests_made=0`) → rate suggestions (`ai_requests_made=0`) → draft save (`₹5,900.00`) → assistant qty `100 → 150` (`₹8,850.00`) → Hinglish `5%` discount (`₹8,407.50`) → Undo (`₹8,850.00`) → Redo (`₹8,407.50`) → **live PDF (`pypdf`) & DOCX (`python-docx`) extracted text** (`7,500.00`, `375.00`, `7,125.00`, `641.25`, `8,407.50`) → cross-company `403` isolation → cleanup.
+3. **OCR Readiness & Revised Capped Opt-In Gemini Evaluation Budget**
+   - Verified `pypdf`, `pdfplumber`, `pymupdf`, `python-docx`, and `ReportLab` installed; **`tesseract` / `pytesseract` + `eng`/`hin`/`mar` traineddata not installed** on this host (no system-wide install performed).
+   - Configured models verified safely: `AI_GENERATION_MODEL=gemini-4-hydrogen`, `AI_EMBEDDING_MODEL=gemini-embedding-001`.
+   - **Root-Cause Fixes:**
+     - `updated_grand_total=None` caused by `save_quotation_draft` (`0009`) returning `{id, quotation_number, version}` without `grand_total`; fixed zero-migration in [assistant.py](backend/app/api/routes/assistant.py) by hydrating authoritative `grand_total` from `public.quotations`.
+     - Confirmed `test_phase4_integrated_live.py` extracted **both** items (`len >= 2`) in step 2; step 4 intentionally posted the single-item INR fixture (`₹5,900.00`).
+   - **Corrected Production-Config Real Gemini Evaluation (`4/4` SUCCEEDED, `0` emb, `0` retries — `gemini-4-hydrogen`, `thinking_level="low"`, real schemas):**
+     - Fixed production bug in [orchestrator.py](backend/app/services/assistant/orchestrator.py) (`execute_structured` → `generate_structured`, `schema=` → `schema_model=`, `max_output_tokens=min(2048, ai_max_output_tokens)`, `thinking_level="low"`). Verified offline with [test_ai_failure_resilience.py](backend/tests/test_ai_failure_resilience.py) (`8 passed in 4.20s`, incl. positive-path test).
+     - **Scenario A (`mr_mixed`):** **OK** (`18,862.7 ms`, `1,907 / 530 / 3,288` tok) — `40 mtr` (`combined`, `basavne` ambiguity flagged), `10` (`20W`, `unit=null`), `Polycab copper wire` (`qty=null`), zero fabricated rates.
+     - **Scenario B (Marathi NL + terms):** **OK** (`8,319.7 ms`, `1,893 / 328 / 2,844` tok) — `Patil Electricals`, `15 fan point` (`service`), `50 mtr 2.5 sq mm Polycab copper wire` (`material`), `5%` discount, `30%` advance, `30` days validity, `exclusive` GST.
+     - **Scenario C (Assistant modify):** **OK** (`2,568.5 ms`, `589 / 90 / 833` tok) — `update_quantity`, `2.5 sq mm Copper Wire`, `150 mtr`.
+     - **Scenario D (Compound):** **OK** (`3,378.4 ms`, `568 / 91 / 924` tok) — `add_item_and_discount`, `10 point` (discount in `reply`; deterministic path splits into 2 structured actions).
+   - **Executed Real Gemini Evaluation (`4/4` gen, `2/2` emb, `0` retries — pricing unknown/unverified):**
+     - **Scenario A (`mr_mixed`):** Truncated (`10,152.2 ms`, `in=116, out=95, total=1,141`) — thinking tokens consumed ~930/1024 output budget.
+     - **Scenario B (Marathi NL):** `AIError: AI provider is temporarily unavailable.` (provider transient, not retried).
+     - **Scenarios C & D (Assistant):** `AIError: AI provider returned an empty response.` (thinking tokens exhausted `max_output_tokens=256`).
+     - **Scenario E (`gemini-embedding-001`):** **PASSED (`2/2` OK, `dims=3072`)** — cosine ranking: `4C 16sqmm Copper XLPE Armoured Cable = 0.9198` vs `1.5 sq mm Wire = 0.6191` vs `32A DP MCB = 0.6081` (+0.3007 separation).
+4. **Final Complete 5-Stage Offline Regression (`.\scripts\run-all-tests.ps1`, `task-7404`):** **All stages passed in `583.6s` — 237 passed, 1 skipped, 0 failed**:
+   - Backend Offline `pytest`: **153 passed, 1 skipped, 21 deselected, 0 failed** (`127.68s`).
+   - Frontend Lint (`oxlint`): **0 warnings, 0 errors**.
+   - Frontend Unit/Integration (`vitest`): **20 files, 62 passed, 0 failed**.
+   - Frontend Production Build (`tsc -b && vite build`): **Succeeded in `4.49s`**.
+   - Playwright `chromium-mocked`: **22 passed, 0 failed** (`5.7m`).
+5. **Final Compound AI Action Fix & Targeted Live Verification**
+   - Fixed `_StructuredIntentInterpretation` in [orchestrator.py](backend/app/services/assistant/orchestrator.py) by introducing typed `_StructuredProposedAction` + `proposed_actions` and `_validate_structured_actions()` (allowlist, explicit discount/advance/validity fields, RBAC, finalized-quotation immutability, manual rate protection, clarification on incomplete/invalid actions, zero free-text execution, backward compatibility).
+   - `pytest tests/test_assistant_compound_ai.py tests/test_ai_failure_resilience.py -v`: **16 passed in `4.21s`** (offline mocked contract-compatible tests covering all 6 compound scenarios + legacy compatibility + failure modes + positive path).
+   - `pytest tests/test_phase4_milestone47_live.py -v` (`AI_ENABLED=false`): **3 passed** against live Supabase:
+     - `test_live_updated_grand_total_hydration_accept_undo_redo_and_replay` (`8850.00` v2 → replay `8850.00` v2 → `8407.50` v3 → Undo `8850.00` v4 → Redo `8407.50` v5 → replay `8407.50` v5).
+     - `test_live_complete_nl_proposal_conversion_both_items_survive_export` (`20.65s`; exact prompt `100 mtr 2.5 sq mm Copper Wire Polycab\n15 fan points basavne`, Marathi scope ambiguity flagged, both items + quantities + rates + `13,865.00` verified verbatim in live PDF/DOCX exports).
+     - `test_live_rate_suggestions_historical_evidence_acceptance_undo_and_exports` (`485.00` historical evidence distinct from `450.00` catalogue, manual `999.00` preserved, verified verbatim in live PDF/DOCX exports).
+   - Live Playwright `chromium-live` ([milestone-4-7-rates-and-nl.live.spec.ts](frontend/e2e/live/milestone-4-7-rates-and-nl.live.spec.ts), `AI_ENABLED=false`): **1 passed (`1.5m`)** — verified NL Quotation Builder and Manual Quotation Editor live historical evidence (`485.00` vs `450.00`), `View Evidence`, `Accept Rate`, `Undo`, bulk accept preserving manual `999.00`, `Create & Save Draft`, and reload persistence.
+6. **Documentation & Remaining Limitations**
+   - Created/updated [docs/AI_EVALUATION_REPORT.md](docs/AI_EVALUATION_REPORT.md), [docs/AI_INTEGRATION_GUIDE.md](docs/AI_INTEGRATION_GUIDE.md), [ARCHITECTURE.md](ARCHITECTURE.md), [PROJECT_REQUIREMENTS.md](PROJECT_REQUIREMENTS.md), and [DEVELOPMENT_PROGRESS.md](DEVELOPMENT_PROGRESS.md).
+   - **Remaining Limitations:**
+     - Real scanned PDF OCR verification pending (`tesseract` / `pytesseract` not installed).
+     - Corrected compound Gemini schema (`proposed_actions`) verified offline only (no additional paid Gemini call authorized).
+     - Real contractor acceptance testing pending.
+     - AI latency optimization opportunities remain (`gemini-4-hydrogen` Scenarios A–D ranged `2.6s–18.9s`).
+     - Actual Gemini pricing (`gemini-4-hydrogen`, `gemini-embedding-001`) remains unverified.
+
+**Phase 4 Summary:** Milestones 4.1–4.7 implemented and verified with migrations `0001`–`0025` unchanged and zero `service_role` keys.

@@ -438,15 +438,29 @@ async def resolve_proposal(
     saved_to_database = bool(res.get("saved_to_database"))
     applied_version = res.get("applied_quotation_version")
     replayed = bool(res.get("replayed"))
+    updated_grand_total = res.get("updated_grand_total")
+    applied_qid = UUID(str(res["applied_quotation_id"])) if res.get("applied_quotation_id") else target_qid
+
+    # save_quotation_draft (0009) returns {id, quotation_number, version} without grand_total;
+    # hydrate authoritative persisted total from public.quotations without modifying applied migrations.
+    if saved_to_database and updated_grand_total is None and applied_qid is not None:
+        fresh_q = await supabase.get_quotation_detail(
+            company_id=tenant.company_id,
+            quotation_id=applied_qid,
+            access_token=tenant.user.access_token,
+            include_internal_notes=False,
+        )
+        if isinstance(fresh_q, dict) and fresh_q.get("grand_total") is not None:
+            updated_grand_total = str(fresh_q["grand_total"])
 
     return AssistantProposalResolveResponse(
         replayed=replayed,
         proposal_id=proposal_id,
         proposal_status=res.get("proposal_status") or ("saved" if saved_to_database else payload.action),
-        applied_quotation_id=UUID(str(res["applied_quotation_id"])) if res.get("applied_quotation_id") else target_qid,
+        applied_quotation_id=applied_qid,
         applied_quotation_version=applied_version,
         saved_to_database=saved_to_database,
-        updated_grand_total=res.get("updated_grand_total"),
+        updated_grand_total=updated_grand_total,
         currency_code=currency_code,
         message=(
             "Action already processed (idempotent replay)."

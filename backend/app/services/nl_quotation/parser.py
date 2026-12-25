@@ -95,6 +95,24 @@ _QTY_UNIT_PATTERNS: tuple[re.Pattern[str], ...] = (
     ),
 )
 
+# Safe leading integer quantity ONLY when immediately followed by a clearly
+# identifiable countable electrical product/service (NEVER electrical specs like
+# "32A MCB", "20W LED", "4C 16 sq mm cable", "2.5 sq mm wire", or "3 phase panel").
+_COUNTABLE_ELECTRICAL_PREFIX_RE = re.compile(
+    r"(?i)^(\d{1,4})\s+"
+    r"(?=(?:"
+    r"fan\s+points?|light\s+points?|power\s+points?|plug\s+points?|ac\s+points?|tv\s+points?|data\s+points?|socket\s+points?|"
+    r"ceiling\s+fans?|exhaust\s+fans?|wall\s+fans?|pedestal\s+fans?|fans?|"
+    r"led\s+battens?|led\s+lights?|led\s+bulbs?|led\s+panels?|tube\s*lights?|battens?|down\s*lights?|flood\s*lights?|street\s*lights?|lights?|fixtures?|bulbs?|"
+    r"modular\s+switch(?:es)?|switches?|sockets?|regulators?|indicators?|bell\s+push|mcb\s+box(?:es)?|db\s+box(?:es)?|distribution\s+boards?|junction\s+box(?:es)?|"
+    r"pankh(?:a|e)|batti(?:ya)?|exhaust|geysers?|heaters?|stabilizers?|inverters?|ups\b|"
+    r"mcb\b|mccb\b|rccb\b|rcbo\b|isolators?|contactors?|relays?|timers?|meters?"
+    r")\b)"
+)
+_LEADING_SPEC_BLOCK_RE = re.compile(
+    r"(?i)^\d+(?:\.\d+)?\s*(?:phase|phases|pole|poles|way|ways|core|cores|sq\.?\s*mm|sqmm|mm²|mm2|mm|cm|m|a|amp|amps|w|watt|watts|v|volt|volts|kv|kva|kw|ka|hp|ma|c)\b"
+)
+
 _EXPLICIT_RATE_RE = re.compile(
     r"(?i)(?:@|rate\s*[:=\-]?\s*|at\s*)(?:rs\.?|inr|₹)?\s*([0-9,]+(?:\.\d{1,2})?)(?:\s*/\s*[A-Za-z.]+)?\b"
     r"|\b(?:rs\.?|inr|₹)\s*([0-9,]+(?:\.\d{1,2})?)\s*(?:per|/|each)"
@@ -240,6 +258,20 @@ def _parse_qty_unit_and_clean_desc(raw_line: str) -> tuple[Decimal | None, str |
             break
         if qty is not None:
             break
+
+    # Safe leading countable quantity fallback (e.g. "15 fan points", "20 LED battens 20W", "8 exhaust fans 300mm")
+    # Never fabricates units; strictly leaves unit=None when no explicit unit token was provided.
+    if qty is None and not _LEADING_SPEC_BLOCK_RE.match(protected):
+        m_lead = _COUNTABLE_ELECTRICAL_PREFIX_RE.match(protected)
+        if m_lead:
+            try:
+                parsed_lead = Decimal(m_lead.group(1))
+            except InvalidOperation:
+                parsed_lead = Decimal("0")
+            if parsed_lead > Decimal("0"):
+                qty = parsed_lead
+                unit = None
+                cleaned = protected[m_lead.end() :].strip(" ,:-")
 
     # Remove trailing "each" left after "10 lights of 20W each"
     cleaned = re.sub(r"\beach\b", "", cleaned, flags=re.I).strip(" ,:-")
