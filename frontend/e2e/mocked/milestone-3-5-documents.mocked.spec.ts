@@ -106,7 +106,7 @@ test.describe('Milestone 3.5 Document Generation E2E (Chromium Mocked Backend/Su
     ).toBeVisible()
 
     await page.getByRole('button', { name: /Modern Professional/i }).click()
-    await page.getByRole('button', { name: 'Set as Default' }).click()
+    await page.getByRole('dialog').getByRole('button', { name: 'Set as Default' }).click()
     await expect(
       page.getByText(/is now the default quotation template/i),
     ).toBeVisible()

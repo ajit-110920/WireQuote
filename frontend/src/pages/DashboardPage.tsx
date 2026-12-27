@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+﻿import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { DashboardLayout } from '@/components/layout/DashboardLayout'
 import { Alert } from '@/components/ui/Alert'
@@ -109,7 +109,7 @@ export function DashboardPage() {
               <img
                 src={logoUrl}
                 alt={`${companyName} logo`}
-                className="h-12 w-12 rounded-xl border border-slate-200 bg-white object-contain p-1"
+                className="h-12 w-12 rounded-xl border border-[#DFE6EF] bg-white object-contain p-1"
               />
             ) : (
               <span
@@ -120,10 +120,10 @@ export function DashboardPage() {
               </span>
             )}
             <div>
-              <h1 className="text-2xl font-semibold tracking-tight text-slate-900">
+              <h1 className="text-2xl font-semibold tracking-tight text-[#192943]">
                 {companyName}
               </h1>
-              <p className="text-sm text-slate-600">
+              <p className="text-sm text-[#566982]">
                 Signed in as{' '}
                 <span className="font-medium text-slate-800">
                   {backendAuth?.profile?.full_name || user?.email}
@@ -138,7 +138,7 @@ export function DashboardPage() {
 
           <Link
             to="/settings/company"
-            className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-800 hover:bg-slate-50 transition-colors"
+            className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-800 hover:bg-[#F5F7FB] transition-colors"
           >
             {canManageCompany ? 'Manage Company Settings' : 'View Company Profile'}
           </Link>
@@ -161,7 +161,7 @@ export function DashboardPage() {
 
         {companyLoading && !activeCompany ? (
           <Card className="p-6">
-            <p role="status" className="text-sm text-slate-600">
+            <p role="status" className="text-sm text-[#566982]">
               Loading company profile...
             </p>
           </Card>
@@ -178,26 +178,26 @@ export function DashboardPage() {
               </div>
 
               <dl className="grid grid-cols-1 gap-3 text-sm sm:grid-cols-2 lg:grid-cols-4">
-                <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
-                  <dt className="text-xs text-slate-500">Default Currency</dt>
+                <div className="rounded-lg border border-[#DFE6EF] bg-[#F5F7FB] p-3">
+                  <dt className="text-xs text-[#566982]">Default Currency</dt>
                   <dd className="font-semibold mt-0.5">
                     {activeCompany.currency_code}
                   </dd>
                 </div>
-                <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
-                  <dt className="text-xs text-slate-500">Default Tax Rate</dt>
+                <div className="rounded-lg border border-[#DFE6EF] bg-[#F5F7FB] p-3">
+                  <dt className="text-xs text-[#566982]">Default Tax Rate</dt>
                   <dd className="font-semibold mt-0.5">
                     {activeCompany.default_tax_rate}%
                   </dd>
                 </div>
-                <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
-                  <dt className="text-xs text-slate-500">Quote Prefix</dt>
+                <div className="rounded-lg border border-[#DFE6EF] bg-[#F5F7FB] p-3">
+                  <dt className="text-xs text-[#566982]">Quote Prefix</dt>
                   <dd className="font-mono font-semibold mt-0.5">
                     {activeCompany.quote_prefix}
                   </dd>
                 </div>
-                <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
-                  <dt className="text-xs text-slate-500">Company Logo</dt>
+                <div className="rounded-lg border border-[#DFE6EF] bg-[#F5F7FB] p-3">
+                  <dt className="text-xs text-[#566982]">Company Logo</dt>
                   <dd className="font-medium mt-0.5">
                     {activeCompany.logo_path ? 'Uploaded' : 'Not configured'}
                   </dd>
@@ -209,10 +209,10 @@ export function DashboardPage() {
 
         <section className="space-y-3">
           <div>
-            <h2 className="text-base font-semibold text-slate-900">
+            <h2 className="text-base font-semibold text-[#192943]">
               Workspace Modules
             </h2>
-            <p className="text-sm text-slate-600">
+            <p className="text-sm text-[#566982]">
               Access active company tools and preview upcoming quotation and
               catalog modules.
             </p>
@@ -223,7 +223,7 @@ export function DashboardPage() {
               <Card key={mod.to} className="p-5 flex flex-col justify-between gap-4">
                 <div className="space-y-2">
                   <div className="flex items-center justify-between gap-2">
-                    <h3 className="text-sm font-semibold text-slate-900">
+                    <h3 className="text-sm font-semibold text-[#192943]">
                       {mod.title}
                     </h3>
                     <span
@@ -236,14 +236,14 @@ export function DashboardPage() {
                       {mod.status}
                     </span>
                   </div>
-                  <p className="text-xs text-slate-600 leading-relaxed">
+                  <p className="text-xs text-[#566982] leading-relaxed">
                     {mod.description}
                   </p>
                 </div>
 
                 <Link
                   to={mod.to}
-                  className="text-xs font-medium text-slate-700 underline underline-offset-4 hover:text-slate-900"
+                  className="text-xs font-medium text-slate-700 underline underline-offset-4 hover:text-[#192943]"
                 >
                   {mod.cta}
                 </Link>
@@ -254,7 +254,7 @@ export function DashboardPage() {
 
         {metricsLoading && !metrics && (
           <Card className="p-5">
-            <p role="status" className="text-xs text-slate-600">
+            <p role="status" className="text-xs text-[#566982]">
               Loading live quotation metrics...
             </p>
           </Card>
@@ -264,10 +264,10 @@ export function DashboardPage() {
           <section className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h2 className="text-base font-semibold text-slate-900">
+                <h2 className="text-base font-semibold text-[#192943]">
                   Quotation Pipeline &amp; Collections Overview
                 </h2>
-                <p className="text-xs text-slate-600">
+                <p className="text-xs text-[#566982]">
                   Authoritative company metrics as of {metrics.business_date} (superseded and archived quotations excluded from active totals).
                 </p>
               </div>
@@ -289,8 +289,8 @@ export function DashboardPage() {
                 { label: 'Past Validity (Sent)', value: metrics.counts.overdue_sent_count },
               ].map((stat) => (
                 <Card key={stat.label} className="p-3.5">
-                  <div className="text-[11px] text-slate-500">{stat.label}</div>
-                  <div className="text-xl font-bold text-slate-900 mt-1">
+                  <div className="text-[11px] text-[#566982]">{stat.label}</div>
+                  <div className="text-xl font-bold text-[#192943] mt-1">
                     {stat.value}
                   </div>
                 </Card>
@@ -302,17 +302,17 @@ export function DashboardPage() {
                 {metrics.currency_metrics.map((cm) => (
                   <Card key={cm.currency_code} className="p-4 space-y-3">
                     <div className="flex items-center justify-between">
-                      <h3 className="text-sm font-semibold text-slate-900">
+                      <h3 className="text-sm font-semibold text-[#192943]">
                         {cm.currency_code} Financial Summary
                       </h3>
-                      <span className="text-[11px] text-slate-500">
+                      <span className="text-[11px] text-[#566982]">
                         {cm.quoted_count} quoted • {cm.accepted_count} accepted
                       </span>
                     </div>
                     <dl className="grid grid-cols-2 gap-3 text-xs">
-                      <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5">
-                        <dt className="text-slate-500">Quoted Value (Sent + Outcomes)</dt>
-                        <dd className="font-semibold text-slate-900 mt-0.5">
+                      <div className="rounded-lg border border-[#DFE6EF] bg-[#F5F7FB] p-2.5">
+                        <dt className="text-[#566982]">Quoted Value (Sent + Outcomes)</dt>
+                        <dd className="font-semibold text-[#192943] mt-0.5">
                           {formatDashMoney(cm.quoted_value, cm.currency_code)}
                         </dd>
                       </div>
@@ -324,9 +324,9 @@ export function DashboardPage() {
                           {formatDashMoney(cm.accepted_value, cm.currency_code)}
                         </dd>
                       </div>
-                      <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5">
-                        <dt className="text-slate-500">Total Payments Received</dt>
-                        <dd className="font-semibold text-slate-900 mt-0.5">
+                      <div className="rounded-lg border border-[#DFE6EF] bg-[#F5F7FB] p-2.5">
+                        <dt className="text-[#566982]">Total Payments Received</dt>
+                        <dd className="font-semibold text-[#192943] mt-0.5">
                           {formatDashMoney(cm.total_received, cm.currency_code)}
                         </dd>
                       </div>
@@ -344,11 +344,11 @@ export function DashboardPage() {
 
             <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
               <Card className="p-4 space-y-3">
-                <h3 className="text-sm font-semibold text-slate-900">
+                <h3 className="text-sm font-semibold text-[#192943]">
                   Recent Quotations
                 </h3>
                 {metrics.recent_quotations.length === 0 ? (
-                  <p className="text-xs text-slate-500">No quotations created yet.</p>
+                  <p className="text-xs text-[#566982]">No quotations created yet.</p>
                 ) : (
                   <div className="divide-y divide-slate-100 text-xs">
                     {metrics.recent_quotations.map((q) => (
@@ -365,10 +365,10 @@ export function DashboardPage() {
                           </div>
                         </div>
                         <div className="text-right">
-                          <div className="font-semibold text-slate-900">
+                          <div className="font-semibold text-[#192943]">
                             {formatDashMoney(q.grand_total, q.currency_code)}
                           </div>
-                          <div className="capitalize text-slate-500">{q.status}</div>
+                          <div className="capitalize text-[#566982]">{q.status}</div>
                         </div>
                       </div>
                     ))}
@@ -377,18 +377,18 @@ export function DashboardPage() {
               </Card>
 
               <Card className="p-4 space-y-3">
-                <h3 className="text-sm font-semibold text-slate-900">
+                <h3 className="text-sm font-semibold text-[#192943]">
                   Monthly Quotation Trend &amp; Activity
                 </h3>
                 {metrics.monthly_trends.length === 0 ? (
-                  <p className="text-xs text-slate-500">
+                  <p className="text-xs text-[#566982]">
                     Monthly quotation trend data will populate as quotes are created.
                   </p>
                 ) : (
                   <div className="overflow-x-auto">
                     <table className="min-w-full text-xs">
                       <thead>
-                        <tr className="border-b border-slate-200 text-left text-slate-500">
+                        <tr className="border-b border-[#DFE6EF] text-left text-[#566982]">
                           <th className="py-1.5 pr-3">Month</th>
                           <th className="py-1.5 pr-3">Currency</th>
                           <th className="py-1.5 pr-3 text-right">Quotes</th>

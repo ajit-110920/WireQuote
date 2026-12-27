@@ -1,4 +1,4 @@
-import { useState } from 'react'
+﻿import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { Navbar } from '@/components/layout/Navbar'
 import { Alert } from '@/components/ui/Alert'
@@ -33,7 +33,7 @@ export function AccountPage() {
     : null
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
+    <div className="min-h-screen bg-[#F5F7FB] text-[#192943] flex flex-col">
       <Navbar />
 
       <main className="mx-auto w-full max-w-3xl flex-1 px-4 py-8 sm:px-6 space-y-6">
@@ -42,7 +42,7 @@ export function AccountPage() {
             <h1 className="text-2xl font-semibold tracking-tight">
               Authenticated Account
             </h1>
-            <p className="text-sm text-slate-600 mt-1">
+            <p className="text-sm text-[#566982] mt-1">
               Supabase session and FastAPI backend JWT integration status.
             </p>
           </div>
@@ -64,14 +64,14 @@ export function AccountPage() {
           </div>
 
           <dl className="grid grid-cols-1 gap-3 text-sm sm:grid-cols-2">
-            <div className="rounded-lg bg-slate-50 p-3 border border-slate-200">
-              <dt className="text-xs text-slate-500">Email</dt>
+            <div className="rounded-lg bg-[#F5F7FB] p-3 border border-[#DFE6EF]">
+              <dt className="text-xs text-[#566982]">Email</dt>
               <dd className="font-medium mt-0.5 break-all">
                 {user?.email ?? '—'}
               </dd>
             </div>
-            <div className="rounded-lg bg-slate-50 p-3 border border-slate-200">
-              <dt className="text-xs text-slate-500">User ID</dt>
+            <div className="rounded-lg bg-[#F5F7FB] p-3 border border-[#DFE6EF]">
+              <dt className="text-xs text-[#566982]">User ID</dt>
               <dd className="font-mono text-xs mt-1 break-all">
                 {user?.id ?? '—'}
               </dd>
@@ -85,7 +85,7 @@ export function AccountPage() {
               <h2 className="text-base font-semibold">
                 Backend Session Verification (<code>GET /api/v1/auth/me</code>)
               </h2>
-              <p className="text-xs text-slate-500 mt-0.5">
+              <p className="text-xs text-[#566982] mt-0.5">
                 Verifies your Supabase JWT with FastAPI and loads active tenant
                 memberships.
               </p>
@@ -108,7 +108,7 @@ export function AccountPage() {
           )}
 
           {backendLoading && !backendAuth && (
-            <p role="status" className="text-sm text-slate-600">
+            <p role="status" className="text-sm text-[#566982]">
               Verifying JWT with FastAPI backend...
             </p>
           )}
@@ -150,7 +150,7 @@ export function AccountPage() {
                   </div>
                 </Alert>
               ) : (
-                <ul className="divide-y divide-slate-200 rounded-lg border border-slate-200">
+                <ul className="divide-y divide-slate-200 rounded-lg border border-[#DFE6EF]">
                   {backendAuth.memberships.map((membership) => (
                     <li
                       key={membership.id}
@@ -170,10 +170,10 @@ export function AccountPage() {
           )}
         </Card>
 
-        <div className="text-sm text-slate-600">
+        <div className="text-sm text-[#566982]">
           <Link
             to="/health"
-            className="font-medium text-slate-900 underline underline-offset-4 hover:text-slate-700"
+            className="font-medium text-[#192943] underline underline-offset-4 hover:text-slate-700"
           >
             View Backend Health Check
           </Link>

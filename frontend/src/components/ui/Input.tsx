@@ -51,10 +51,10 @@ export function Input({
           }
           onWheel?.(event)
         }}
-        className={`block w-full rounded-lg border bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 shadow-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 ${
+        className={`block w-full rounded-lg border bg-white px-3 py-2 text-sm text-[#192943] placeholder:text-[#889AB3] shadow-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 ${
           error
             ? 'border-red-400 focus-visible:ring-red-500'
-            : 'border-slate-300 focus-visible:border-slate-900 focus-visible:ring-slate-900'
+            : 'border-[#CBD5E1] focus-visible:border-[#225BDC] focus-visible:ring-[#225BDC]'
         } ${className}`.trim()}
         {...props}
       />

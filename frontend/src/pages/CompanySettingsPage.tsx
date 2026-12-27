@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
+﻿import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { DashboardLayout } from '@/components/layout/DashboardLayout'
 import { AISettingsSection } from '@/components/settings/AISettingsSection'
@@ -252,7 +252,7 @@ function CompanySettingsForm({
       <Card className="p-6 space-y-4">
         <div>
           <h2 className="text-base font-semibold">Company Branding Logo</h2>
-          <p className="text-xs text-slate-500 mt-0.5">
+          <p className="text-xs text-[#566982] mt-0.5">
             Stored privately per company. Accepts PNG, JPEG, or WebP up to 2 MB.
           </p>
         </div>
@@ -265,12 +265,12 @@ function CompanySettingsForm({
             <img
               src={previewSrc}
               alt={`${company.name} logo preview`}
-              className="h-20 w-20 rounded-xl border border-slate-200 bg-white object-contain p-1.5"
+              className="h-20 w-20 rounded-xl border border-[#DFE6EF] bg-white object-contain p-1.5"
             />
           ) : (
             <div
               aria-label="No logo uploaded"
-              className="flex h-20 w-20 items-center justify-center rounded-xl border border-dashed border-slate-300 bg-slate-50 text-xs text-slate-500 text-center p-2"
+              className="flex h-20 w-20 items-center justify-center rounded-xl border border-dashed border-slate-300 bg-[#F5F7FB] text-xs text-[#566982] text-center p-2"
             >
               No logo
             </div>
@@ -291,7 +291,7 @@ function CompanySettingsForm({
                   type="file"
                   accept="image/png,image/jpeg,image/webp"
                   onChange={handleFileSelect}
-                  className="block w-full text-xs text-slate-600 file:mr-3 file:rounded-lg file:border file:border-slate-300 file:bg-white file:px-3 file:py-1.5 file:text-xs file:font-medium file:text-slate-800 hover:file:bg-slate-50 cursor-pointer"
+                  className="block w-full text-xs text-[#566982] file:mr-3 file:rounded-lg file:border file:border-slate-300 file:bg-white file:px-3 file:py-1.5 file:text-xs file:font-medium file:text-slate-800 hover:file:bg-[#F5F7FB] cursor-pointer"
                 />
               </div>
 
@@ -404,7 +404,7 @@ function CompanySettingsForm({
                 disabled={!canManageCompany}
                 value={currencyCode}
                 onChange={(e) => setCurrencyCode(e.target.value)}
-                className="block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 shadow-xs disabled:bg-slate-100 disabled:text-slate-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900"
+                className="block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-[#192943] shadow-xs disabled:bg-slate-100 disabled:text-[#566982] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900"
               >
                 {CURRENCY_OPTIONS.map((code) => (
                   <option key={code} value={code}>
@@ -451,7 +451,7 @@ function CompanySettingsForm({
               disabled={!canManageCompany}
               value={timezone}
               onChange={(e) => setTimezone(e.target.value)}
-              className="block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 shadow-xs disabled:bg-slate-100 disabled:text-slate-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900"
+              className="block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-[#192943] shadow-xs disabled:bg-slate-100 disabled:text-[#566982] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900"
             >
               {TIMEZONE_OPTIONS.map((tz) => (
                 <option key={tz} value={tz}>
@@ -459,7 +459,7 @@ function CompanySettingsForm({
                 </option>
               ))}
             </select>
-            <p className="text-xs text-slate-500">
+            <p className="text-xs text-[#566982]">
               Used for authoritative quotation validity date expiry checks and business-day defaults.
             </p>
           </div>
@@ -478,7 +478,7 @@ function CompanySettingsForm({
               disabled={!canManageCompany}
               value={terms}
               onChange={(e) => setTerms(e.target.value)}
-              className="block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 shadow-xs disabled:bg-slate-100 disabled:text-slate-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900"
+              className="block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-[#192943] placeholder:text-slate-400 shadow-xs disabled:bg-slate-100 disabled:text-[#566982] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900"
             />
           </div>
 
@@ -513,10 +513,10 @@ export function CompanySettingsPage() {
     <DashboardLayout>
       <div className="space-y-6">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight text-slate-900">
+          <h1 className="text-2xl font-semibold tracking-tight text-[#192943]">
             Company Settings
           </h1>
-          <p className="text-sm text-slate-600 mt-1">
+          <p className="text-sm text-[#566982] mt-1">
             Manage branding, tax defaults, and company profile details for your
             active tenant workspace.
           </p>
@@ -539,7 +539,7 @@ export function CompanySettingsPage() {
 
         {companyLoading && !activeCompany && (
           <Card className="p-6">
-            <p role="status" className="text-sm text-slate-600">
+            <p role="status" className="text-sm text-[#566982]">
               Loading company settings...
             </p>
           </Card>
@@ -560,16 +560,16 @@ export function CompanySettingsPage() {
 
         <Card className="p-5 flex flex-wrap items-center justify-between gap-4">
           <div>
-            <h2 className="text-base font-semibold text-slate-900">
+            <h2 className="text-base font-semibold text-[#192943]">
               Quotation Document Templates &amp; Letterheads
             </h2>
-            <p className="text-xs text-slate-600 mt-0.5">
+            <p className="text-xs text-[#566982] mt-0.5">
               Customize PDF and Word quotation layouts, letterhead images, authorized signatures, colors, and terms.
             </p>
           </div>
           <Link
             to="/settings/document-templates"
-            className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-800 hover:bg-slate-50"
+            className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-800 hover:bg-[#F5F7FB]"
           >
             Manage Document Templates
           </Link>

@@ -956,3 +956,38 @@
      - Actual Gemini pricing (`gemini-4-hydrogen`, `gemini-embedding-001`) remains unverified.
 
 **Phase 4 Summary:** Milestones 4.1–4.7 implemented and verified with migrations `0001`–`0025` unchanged and zero `service_role` keys.
+
+---
+
+## Pre-Phase 5 Stabilization, Design A Redesign & Document Templates Gallery
+
+**Status:** Completed & Visually Approved (Local Git Checkpoint)
+**Date:** 2026-12-27
+
+### Completed Tasks
+
+1. **NL Quotation Parser & Clarification UX Fixes**
+   - Fixed [parser.py](backend/app/services/nl_quotation/parser.py) so standalone commercial footer lines (`Apply 5% discount.`, `GST 18% extra.`, `30% advance payment.`, `Quotation valid for 30 days.`) never become quotation line items while preserving mixed product+commercial lines, and fixed `'12 light point wiring labour'` description ordering (no longer `'point wiring labour light'`).
+   - Added [test_residential_six_item_regression.py](backend/tests/test_residential_six_item_regression.py) verifying exactly 6 items, zero footer leakage, clean wording, and exact authoritative `Decimal` math (`Gross ₹21,025.00`, `Discount ₹1,051.25`, `Taxable ₹19,973.75`, `CGST/SGST ₹1,797.64`, `Grand Total ₹23,569.03`, `Advance ₹7,070.71`, `After Advance ₹16,498.32`).
+   - Removed redundant `missing_rate` / `missing_quantity` input boxes from Clarifications Needed in [NLQuotationBuilderPage.tsx](frontend/src/pages/NLQuotationBuilderPage.tsx); added live missing banner (`nl-missing-inline-banner`) with Jump buttons, amber `aria-invalid` inline highlights, `Enter`-key row navigation, zero AI regeneration on inline rate/qty entry, and `preserveUserEdits` during clarification rounds.
+2. **Design A Light SaaS Redesign & Reusable Components**
+   - Created [CustomerPicker.tsx](frontend/src/components/customers/CustomerPicker.tsx) (searchable dropdown + role-gated inline `+ New customer` creation + duplicate-name warning + auto `place_of_supply_state` fill) and integrated it into both [NLQuotationBuilderPage.tsx](frontend/src/pages/NLQuotationBuilderPage.tsx) and [QuotationEditorPage.tsx](frontend/src/pages/QuotationEditorPage.tsx).
+   - Created [lineEditorGuard.ts](frontend/src/lib/lineEditorGuard.ts) for scope-aware stale-response guarding.
+   - Added a clean context strip, collapsible `Edit terms & options` panel, and sticky Design A **Quote Summary** (`#EAF1FF` / `#225BDC` tabular totals) to [NLQuotationBuilderPage.tsx](frontend/src/pages/NLQuotationBuilderPage.tsx) and upgraded summary styling in [QuotationEditorPage.tsx](frontend/src/pages/QuotationEditorPage.tsx).
+   - Updated shared Design A theme tokens & primitives (`index.css`, `Button.tsx`, `Card.tsx`, `BrandMark.tsx`, `Input.tsx`, `DashboardLayout.tsx` with `max-w-7xl`, `Escape`-key mobile drawer closing & SVG menu icon) and applied the palette across all 13 workspace/auth pages.
+3. **Document Templates Visual Gallery & Split-Screen Customiser (Manually Approved)**
+   - Created [TemplateSamplePreview.tsx](frontend/src/components/templates/TemplateSamplePreview.tsx) rendering fictional sample SVG previews for **Classic Contractor**, **Modern Professional**, **Detailed BOQ**, and custom templates (Page 1 & 2, A4/Letter, colours, logo, margins, watermarks, sections, GST, advance, signatures).
+   - Redesigned [DocumentTemplatesPage.tsx](frontend/src/pages/DocumentTemplatesPage.tsx) into a responsive 3/2/1-column visual thumbnail gallery with `Default` badge, `Set as Default`, `Preview` modal (Page 1/2 + Zoom/Fit page + PDF/Word parity notice), `Duplicate`, and split-screen `Customise` editor (5 collapsible `<details>` groups + live preview). Fixed React button-reconciliation submit bug using explicit `key` props on modal footer buttons and signature label spacing.
+   - Added a horizontal visual template thumbnail selector strip inside [QuotationDocumentPreviewModal.tsx](frontend/src/components/quotations/QuotationDocumentPreviewModal.tsx).
+
+### Verification Results
+
+- **5-Stage Offline Regression Suite (`.\scripts\run-all-tests.ps1`, prior to Document Templates edit):** **All stages passed in `455.8s`** (`173` offline pytest selected, `0` oxlint warnings/errors, Vitest green, Vite build `1.38s`, `22/22` Playwright `chromium-mocked` passed).
+- **Document Templates & Affected Checks:**
+  - `oxlint`: **`0 warnings, 0 errors`** (131 files).
+  - `tsc -b && vite build`: **Succeeded in `1.60s`**.
+  - Vitest `DocumentTemplatesPage.test.tsx`: **`2 passed in 2.49s`**.
+  - Vitest `NLQuotationBuilderPage.test.tsx`: **`1 passed in 765ms`**.
+  - Playwright `milestone-3-5-documents.mocked.spec.ts`: **`1 passed (53.2s)`**.
+  - Backend `test_residential_six_item_regression.py`: **`3 passed in 10.85s`**.
+  - Manual user verification of redesigned **Document Templates** page: **Visually approved**.

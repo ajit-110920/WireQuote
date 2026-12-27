@@ -1,4 +1,4 @@
-import {
+﻿import {
   useEffect,
   useMemo,
   useRef,
@@ -70,7 +70,7 @@ export function AssistantPage() {
           initialQuotationId={initialQuotationId}
         />
       ) : (
-        <div className="p-6 text-sm text-slate-600">Select a company to open the assistant.</div>
+        <div className="p-6 text-sm text-[#566982]">Select a company to open the assistant.</div>
       )}
     </DashboardLayout>
   )
@@ -357,21 +357,21 @@ function AssistantWorkspace({
   return (
     <div className="flex flex-col gap-4 lg:flex-row lg:h-[calc(100vh-5rem)]">
       {/* Left Conversation History Sidebar */}
-      <aside className="w-full lg:w-64 shrink-0 flex flex-col rounded-xl border border-slate-200 bg-white overflow-hidden">
-        <div className="p-3 border-b border-slate-200 space-y-2">
+      <aside className="w-full lg:w-64 shrink-0 flex flex-col rounded-xl border border-[#DFE6EF] bg-white overflow-hidden">
+        <div className="p-3 border-b border-[#DFE6EF] space-y-2">
           <div className="flex items-center justify-between">
-            <h1 className="text-sm font-semibold text-slate-900">AI Assistant</h1>
+            <h1 className="text-sm font-semibold text-[#192943]">AI Assistant</h1>
             <Button type="button" onClick={() => void handleNewConversation()}>
               New Chat
             </Button>
           </div>
-          <p className="text-[11px] text-slate-500 truncate">Company: {companyName}</p>
+          <p className="text-[11px] text-[#566982] truncate">Company: {companyName}</p>
         </div>
 
         <div className="flex-1 overflow-y-auto p-2 space-y-1 max-h-60 lg:max-h-none">
-          {loadingList && <p className="p-2 text-xs text-slate-500">Loading history...</p>}
+          {loadingList && <p className="p-2 text-xs text-[#566982]">Loading history...</p>}
           {!loadingList && conversations.length === 0 && (
-            <p className="p-2 text-xs text-slate-500">
+            <p className="p-2 text-xs text-[#566982]">
               No conversations yet. Start asking about quotations, GST, or historical rates.
             </p>
           )}
@@ -380,7 +380,7 @@ function AssistantWorkspace({
               key={conv.id}
               className={`rounded-lg p-2 text-xs border transition-colors ${
                 conv.id === activeConvId
-                  ? 'border-slate-900 bg-slate-900 text-white'
+                  ? 'border-slate-900 bg-[#225BDC] text-white'
                   : 'border-transparent hover:bg-slate-100 text-slate-800'
               }`}
             >
@@ -390,7 +390,7 @@ function AssistantWorkspace({
                     aria-label="Rename conversation"
                     value={renameValue}
                     onChange={(e) => setRenameValue(e.target.value)}
-                    className="min-w-0 flex-1 rounded border border-slate-300 bg-white px-1.5 py-0.5 text-slate-900"
+                    className="min-w-0 flex-1 rounded border border-slate-300 bg-white px-1.5 py-0.5 text-[#192943]"
                   />
                   <button
                     type="button"
@@ -438,25 +438,25 @@ function AssistantWorkspace({
       </aside>
 
       {/* Center Conversation Panel */}
-      <section className="flex-1 flex flex-col rounded-xl border border-slate-200 bg-white overflow-hidden min-h-[500px]">
-        <header className="px-4 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+      <section className="flex-1 flex flex-col rounded-xl border border-[#DFE6EF] bg-white overflow-hidden min-h-[500px]">
+        <header className="px-4 py-3 border-b border-[#DFE6EF] flex flex-wrap items-center justify-between gap-2">
           <div>
-            <p className="text-sm font-semibold text-slate-900">
+            <p className="text-sm font-semibold text-[#192943]">
               {activeConv?.title ?? 'WireQuote Assistant'}
             </p>
-            <p className="text-xs text-slate-500">
+            <p className="text-xs text-[#566982]">
               English · Hindi · Marathi · Hinglish · Roman Marathi
             </p>
           </div>
           <div className="flex items-center gap-2">
-            <label htmlFor="assistant-lang" className="text-xs text-slate-600">
+            <label htmlFor="assistant-lang" className="text-xs text-[#566982]">
               Language
             </label>
             <select
               id="assistant-lang"
               value={language}
               onChange={(e) => setLanguage(e.target.value as PreferredLanguage)}
-              className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs text-slate-900"
+              className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs text-[#192943]"
             >
               <option value="auto">Auto-detect</option>
               <option value="en">English</option>
@@ -474,7 +474,7 @@ function AssistantWorkspace({
 
           {messages.length === 0 && (
             <div className="space-y-3 py-6">
-              <p className="text-sm text-slate-600">
+              <p className="text-sm text-[#566982]">
                 Ask about your quotation, check historical selling rates, or propose changes with full preview before saving.
               </p>
               <div className="flex flex-wrap gap-2">
@@ -483,7 +483,7 @@ function AssistantWorkspace({
                     key={prompt}
                     type="button"
                     onClick={() => void sendText(prompt)}
-                    className="rounded-full border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
+                    className="rounded-full border border-[#DFE6EF] bg-[#F5F7FB] px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
                   >
                     {prompt}
                   </button>
@@ -504,13 +504,13 @@ function AssistantWorkspace({
                 <div
                   className={`max-w-[85%] rounded-2xl px-4 py-2.5 text-sm whitespace-pre-wrap ${
                     isUser
-                      ? 'bg-slate-900 text-white'
-                      : 'bg-slate-100 text-slate-900 border border-slate-200'
+                      ? 'bg-[#225BDC] text-white'
+                      : 'bg-slate-100 text-[#192943] border border-[#DFE6EF]'
                   }`}
                 >
                   {msg.content}
                 </div>
-                <div className="flex items-center gap-2 px-1 text-[11px] text-slate-500">
+                <div className="flex items-center gap-2 px-1 text-[11px] text-[#566982]">
                   <span>{formatTime(msg.created_at)}</span>
                   {!isUser && (
                     <>
@@ -518,7 +518,7 @@ function AssistantWorkspace({
                       <button
                         type="button"
                         onClick={() => void handleCopy(msg.content)}
-                        className="underline hover:text-slate-900 cursor-pointer"
+                        className="underline hover:text-[#192943] cursor-pointer"
                       >
                         Copy
                       </button>
@@ -531,13 +531,13 @@ function AssistantWorkspace({
                     {refs.map((ref, idx) => (
                       <div
                         key={`${ref.reference}-${idx}`}
-                        className="rounded-lg border border-slate-200 bg-white p-2.5 text-xs space-y-0.5"
+                        className="rounded-lg border border-[#DFE6EF] bg-white p-2.5 text-xs space-y-0.5"
                       >
-                        <p className="font-semibold text-slate-900 truncate">{ref.item_name}</p>
+                        <p className="font-semibold text-[#192943] truncate">{ref.item_name}</p>
                         <p className="text-slate-700">
                           {ref.currency_code} {ref.rate} / {ref.unit ?? 'unit'}
                         </p>
-                        <p className="text-slate-500 truncate">
+                        <p className="text-[#566982] truncate">
                           {ref.reference} {ref.date ? `· ${ref.date}` : ''}
                         </p>
                       </div>
@@ -585,14 +585,14 @@ function AssistantWorkspace({
           )}
 
           {sending && (
-            <p className="text-xs text-slate-500" role="status">
+            <p className="text-xs text-[#566982]" role="status">
               Thinking and validating...
             </p>
           )}
           <div ref={messagesEndRef} />
         </div>
 
-        <footer className="border-t border-slate-200 p-3 space-y-2 bg-slate-50">
+        <footer className="border-t border-[#DFE6EF] p-3 space-y-2 bg-[#F5F7FB]">
           <div className="flex gap-2">
             <textarea
               aria-label="Assistant message"
@@ -601,7 +601,7 @@ function AssistantWorkspace({
               onChange={(e) => setDraft(e.target.value)}
               onKeyDown={handleKeyDown}
               placeholder="Ask in English, Hindi, or Marathi... (Ctrl+Enter to send)"
-              className="flex-1 resize-none rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900"
+              className="flex-1 resize-none rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-[#192943] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900"
             />
             <div className="flex flex-col gap-1.5 shrink-0">
               <Button
@@ -626,21 +626,21 @@ function AssistantWorkspace({
       </section>
 
       {/* Right Active Quotation Context Panel (Desktop Split-View) */}
-      <aside className="w-full lg:w-72 shrink-0 rounded-xl border border-slate-200 bg-white p-4 space-y-3 overflow-y-auto">
-        <h2 className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+      <aside className="w-full lg:w-72 shrink-0 rounded-xl border border-[#DFE6EF] bg-white p-4 space-y-3 overflow-y-auto">
+        <h2 className="text-xs font-semibold uppercase tracking-wide text-[#566982]">
           Active Quotation Context
         </h2>
         {quotationPreview ? (
           <div className="space-y-3 text-xs">
-            <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-1">
-              <p className="font-semibold text-slate-900">
+            <div className="rounded-lg border border-[#DFE6EF] bg-[#F5F7FB] p-3 space-y-1">
+              <p className="font-semibold text-[#192943]">
                 {quotationPreview.quotation_number}
               </p>
-              <p className="text-slate-600">{quotationPreview.title}</p>
-              <p className="capitalize text-slate-500">
+              <p className="text-[#566982]">{quotationPreview.title}</p>
+              <p className="capitalize text-[#566982]">
                 Status: {quotationPreview.status} · v{quotationPreview.version}
               </p>
-              <p className="font-semibold text-slate-900 pt-1">
+              <p className="font-semibold text-[#192943] pt-1">
                 {quotationPreview.currency_code} {quotationPreview.grand_total}
               </p>
             </div>
@@ -654,7 +654,7 @@ function AssistantWorkspace({
                     <span className="truncate text-slate-800">
                       {idx + 1}. {it.name}
                     </span>
-                    <span className="shrink-0 text-slate-500">
+                    <span className="shrink-0 text-[#566982]">
                       {it.quantity} {it.unit_symbol}
                     </span>
                   </li>
@@ -663,13 +663,13 @@ function AssistantWorkspace({
             </div>
             <Link
               to={`/quotations/${quotationPreview.id}`}
-              className="inline-flex w-full items-center justify-center rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-50"
+              className="inline-flex w-full items-center justify-center rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-[#F5F7FB]"
             >
               Open in Quotation Editor
             </Link>
           </div>
         ) : (
-          <p className="text-xs text-slate-500">
+          <p className="text-xs text-[#566982]">
             No quotation linked. Open the assistant from any quotation editor to review live totals, items, and change previews side-by-side.
           </p>
         )}

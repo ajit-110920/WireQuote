@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, NavLink, useNavigate } from 'react-router-dom'
 import { BrandMark } from '@/components/ui/BrandMark'
 import { Button } from '@/components/ui/Button'
@@ -85,6 +85,19 @@ export function DashboardLayout({ children }: { children: ReactNode }) {
   const [collapsed, setCollapsed] = useState(false)
   const [mobileOpen, setMobileOpen] = useState(false)
   const [signingOut, setSigningOut] = useState(false)
+  const mobileMenuBtnRef = useRef<HTMLButtonElement | null>(null)
+
+  useEffect(() => {
+    if (!mobileOpen) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setMobileOpen(false)
+        mobileMenuBtnRef.current?.focus()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [mobileOpen])
 
   const displayCompanyName =
     activeCompany?.name ?? activeMembership?.company?.name ?? 'Workspace'
@@ -187,15 +200,15 @@ export function DashboardLayout({ children }: { children: ReactNode }) {
               className={({ isActive }) =>
                 `flex items-center justify-between gap-2 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
                   isActive
-                    ? 'bg-slate-900 text-white'
-                    : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
+                    ? 'bg-[#EAF1FF] text-[#225BDC]'
+                    : 'text-[#566982] hover:bg-[#F5F7FB] hover:text-[#192943]'
                 }`
               }
             >
               <span className="flex items-center gap-2.5 min-w-0">
                 <span
                   aria-hidden="true"
-                  className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-xs font-semibold bg-slate-200/70 text-slate-800"
+                  className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-[11px] font-semibold bg-[#F5F7FB] text-current border border-[#DFE6EF]"
                 >
                   {item.shortLabel}
                 </span>
@@ -268,10 +281,10 @@ export function DashboardLayout({ children }: { children: ReactNode }) {
   )
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 flex">
+    <div className="min-h-screen bg-[#F5F7FB] text-[#192943] flex">
       {/* Desktop Sidebar */}
       <aside
-        className={`hidden lg:flex lg:flex-col lg:shrink-0 border-r border-slate-200 bg-white transition-all duration-200 ${
+        className={`hidden lg:flex lg:flex-col lg:shrink-0 border-r border-[#DFE6EF] bg-white transition-all duration-200 ${
           collapsed ? 'lg:w-20' : 'lg:w-68'
         }`}
       >
@@ -296,17 +309,18 @@ export function DashboardLayout({ children }: { children: ReactNode }) {
         <header className="flex items-center justify-between gap-4 border-b border-slate-200 bg-white px-4 py-3 lg:hidden">
           <div className="flex items-center gap-3 min-w-0">
             <button
+              ref={mobileMenuBtnRef}
               type="button"
               aria-label="Open navigation menu"
               aria-expanded={mobileOpen}
               onClick={() => setMobileOpen(true)}
-              className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50 cursor-pointer"
+              className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-[#CBD5E1] text-[#192943] hover:bg-[#F5F7FB] cursor-pointer"
             >
-              <span aria-hidden="true" className="text-base font-semibold">
-                ☰
-              </span>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-5 w-5" aria-hidden="true">
+                <path d="M4 6h16M4 12h16M4 18h16" strokeLinecap="round" />
+              </svg>
             </button>
-            <span className="truncate font-semibold text-sm text-slate-900">
+            <span className="truncate font-semibold text-sm text-[#192943]">
               {displayCompanyName}
             </span>
           </div>
@@ -322,7 +336,7 @@ export function DashboardLayout({ children }: { children: ReactNode }) {
         </header>
 
         <main className="flex-1 p-4 sm:p-6 lg:p-8">
-          <div className="mx-auto max-w-5xl">{children}</div>
+          <div className="mx-auto max-w-7xl">{children}</div>
         </main>
       </div>
     </div>

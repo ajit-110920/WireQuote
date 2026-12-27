@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useState } from 'react'
+import { TemplateSamplePreview } from '@/components/templates/TemplateSamplePreview'
 import { Alert } from '@/components/ui/Alert'
 import { Button } from '@/components/ui/Button'
 import { Card } from '@/components/ui/Card'
@@ -311,6 +312,44 @@ export function QuotationDocumentPreviewModal({
             Close
           </Button>
         </div>
+
+        {/* Visual Template Thumbnail Selector Strip */}
+        {effectiveCanSelectTemplate && templates.length > 0 && (
+          <div className="border-b border-[#DFE6EF] bg-[#F5F7FB] px-5 py-2.5 overflow-x-auto">
+            <div className="flex items-stretch gap-2.5 min-w-max">
+              {templates.map((t) => {
+                const isSelected = selectedTemplateId === t.id
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    aria-pressed={isSelected}
+                    onClick={() => {
+                      setNotice(null)
+                      setSelectedTemplateId(t.id)
+                    }}
+                    className={`flex items-center gap-2.5 rounded-xl border bg-white p-1.5 pr-3 text-left transition-all cursor-pointer ${
+                      isSelected
+                        ? 'border-[#225BDC] ring-1 ring-[#225BDC] bg-[#EAF1FF]/40'
+                        : 'border-[#DFE6EF] hover:border-[#94A3B8]'
+                    }`}
+                  >
+                    <span className="block w-9 shrink-0 overflow-hidden rounded border border-[#DFE6EF] bg-white shadow-2xs">
+                      <TemplateSamplePreview template={t} companyName={doc?.company.name ?? 'Your Company'} />
+                    </span>
+                    <span className="text-[11px] leading-tight">
+                      <span className="block font-semibold text-[#192943]">{t.name}</span>
+                      <span className="text-[#566982]">
+                        {t.paper_size}
+                        {t.is_default ? ' · Default' : ''}
+                      </span>
+                    </span>
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+        )}
 
         {/* Action & Template Selection Bar */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-3 bg-white">

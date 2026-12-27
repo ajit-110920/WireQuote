@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { AuthChangeEvent, Session, SupabaseClient } from '@supabase/supabase-js'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -245,7 +245,8 @@ describe('Milestone 3.5 Document Templates, Preview, PDF/Word Downloads & Unsave
     expect(await screen.findByRole('heading', { name: 'Classic Contractor' })).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /Modern Professional/i }))
 
-    const setDefaultBtn = await screen.findByRole('button', { name: 'Set as Default' })
+    const previewDialog = await screen.findByRole('dialog')
+    const setDefaultBtn = within(previewDialog).getByRole('button', { name: 'Set as Default' })
     fireEvent.click(setDefaultBtn)
 
     await waitFor(() => {

@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent } from 'react'
+﻿import { useRef, useState, type FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { Navbar } from '@/components/layout/Navbar'
 import { Alert } from '@/components/ui/Alert'
@@ -111,7 +111,7 @@ export function OnboardingPage() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
+    <div className="min-h-screen bg-[#F5F7FB] text-[#192943] flex flex-col">
       <Navbar />
 
       <main className="mx-auto w-full max-w-2xl flex-1 px-4 py-8 sm:px-6">
@@ -121,7 +121,7 @@ export function OnboardingPage() {
               <h1 className="text-2xl font-semibold tracking-tight">
                 Set up your contracting company
               </h1>
-              <p className="text-sm text-slate-600">
+              <p className="text-sm text-[#566982]">
                 Create an isolated company workspace. You will be assigned as
                 the company owner.
               </p>
@@ -129,7 +129,7 @@ export function OnboardingPage() {
             {memberships.length > 0 && (
               <Link
                 to="/dashboard"
-                className="text-sm font-medium text-slate-700 underline underline-offset-4 hover:text-slate-900"
+                className="text-sm font-medium text-slate-700 underline underline-offset-4 hover:text-[#192943]"
               >
                 Back to Dashboard
               </Link>
@@ -211,7 +211,7 @@ export function OnboardingPage() {
                   name="currency_code"
                   value={currencyCode}
                   onChange={(e) => setCurrencyCode(e.target.value)}
-                  className="block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900"
+                  className="block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-[#192943] shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900"
                 >
                   {CURRENCY_OPTIONS.map((code) => (
                     <option key={code} value={code}>
@@ -257,7 +257,7 @@ export function OnboardingPage() {
                 placeholder="Optional payment terms, validity period, or electrical compliance notes"
                 value={terms}
                 onChange={(e) => setTerms(e.target.value)}
-                className="block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900"
+                className="block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-[#192943] placeholder:text-slate-400 shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900"
               />
             </div>
 

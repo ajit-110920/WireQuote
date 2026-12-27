@@ -7,6 +7,7 @@ import {
   type FormEvent,
 } from 'react'
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
+import { CustomerPicker } from '@/components/customers/CustomerPicker'
 import { DashboardLayout } from '@/components/layout/DashboardLayout'
 import {
   CatalogueMatchAssistant,
@@ -1125,36 +1126,32 @@ function QuotationEditorWorkspace({
           </h2>
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div className="space-y-1.5 sm:col-span-2">
-              <label
-                htmlFor="quote-customer-select"
-                className="block text-sm font-medium text-slate-700"
-              >
-                Customer <span className="text-red-600">*</span>
-              </label>
-              <select
+            <div className="sm:col-span-2">
+              <CustomerPicker
                 id="quote-customer-select"
-                aria-label="Select customer"
-                disabled={isReadOnly || customersLoading}
+                ariaLabel="Select customer"
+                label="Customer"
+                accessToken={accessToken}
+                companyId={companyId}
+                customers={customers}
                 value={customerId}
-                onChange={(e) => handleCustomerChange(e.target.value)}
+                disabled={isReadOnly || customersLoading}
                 required
-                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
-              >
-                <option value="">
-                  {customersLoading
+                canCreate={isRoleEditor && !isReadOnly}
+                placeholder={
+                  customersLoading
                     ? 'Loading customers...'
                     : customers.length === 0
-                      ? 'No active customers found — add one in Customers'
-                      : 'Choose a customer...'}
-                </option>
-                {customers.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.business_name ? `${c.name} (${c.business_name})` : c.name}
-                    {c.state ? ` — ${c.state}` : ''}
-                  </option>
-                ))}
-              </select>
+                      ? 'No active customers found — click + New customer'
+                      : 'Choose a customer...'
+                }
+                onChange={(nextId) => handleCustomerChange(nextId)}
+                onCustomerCreated={(created) => {
+                  setCustomers((prev) =>
+                    prev.some((c) => c.id === created.id) ? prev : [created, ...prev],
+                  )
+                }}
+              />
             </div>
 
             <div className="sm:col-span-2">
@@ -2051,23 +2048,28 @@ function QuotationEditorWorkspace({
               <dt>Total GST</dt>
               <dd>{formatMoney(calcPreview?.tax_amount ?? '0.00', currencyCode)}</dd>
             </div>
-            <div className="flex justify-between text-base font-bold text-slate-900 pt-2 border-t border-slate-200">
-              <dt>Grand Total</dt>
-              <dd data-testid="quote-grand-total">
-                {formatMoney(calcPreview?.grand_total ?? '0.00', currencyCode)}
-              </dd>
-            </div>
-            {Number(calcPreview?.requested_advance_amount ?? 0) > 0 && (
-              <div className="flex justify-between text-xs font-medium text-amber-900 bg-amber-50 rounded px-2 py-1.5">
-                <dt>Requested Advance</dt>
-                <dd data-testid="quote-requested-advance">
-                  {formatMoney(
-                    calcPreview?.requested_advance_amount ?? '0.00',
-                    currencyCode,
-                  )}
+            <div className="rounded-xl bg-[#EAF1FF] border border-[#D4E2FF] p-3.5 space-y-1.5 mt-2">
+              <div className="flex justify-between items-baseline">
+                <dt className="text-xs font-medium text-[#225BDC]">Grand Total</dt>
+                <dd
+                  data-testid="quote-grand-total"
+                  className="text-xl font-bold text-[#225BDC] tabular-nums"
+                >
+                  {formatMoney(calcPreview?.grand_total ?? '0.00', currencyCode)}
                 </dd>
               </div>
-            )}
+              {Number(calcPreview?.requested_advance_amount ?? 0) > 0 && (
+                <div className="flex justify-between text-xs font-medium text-[#192943] pt-1.5 border-t border-[#CBD8F5]">
+                  <dt>Requested Advance</dt>
+                  <dd data-testid="quote-requested-advance" className="tabular-nums font-semibold">
+                    {formatMoney(
+                      calcPreview?.requested_advance_amount ?? '0.00',
+                      currencyCode,
+                    )}
+                  </dd>
+                </div>
+              )}
+            </div>
           </dl>
 
           {!isReadOnly && (

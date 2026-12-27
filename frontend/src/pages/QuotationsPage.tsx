@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+﻿import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { DashboardLayout } from '@/components/layout/DashboardLayout'
 import { QuotationDocumentPreviewModal } from '@/components/quotations/QuotationDocumentPreviewModal'
@@ -255,13 +255,13 @@ function QuotationsWorkspace({
           <p className="text-xs font-medium uppercase tracking-wide text-amber-700">
             Quotation Engine
           </p>
-          <h1 className="text-2xl font-semibold tracking-tight text-slate-900">
+          <h1 className="text-2xl font-semibold tracking-tight text-[#192943]">
             Quotations — {companyName}
           </h1>
-          <p className="text-sm text-slate-600 mt-1">
+          <p className="text-sm text-[#566982] mt-1">
             Create sectioned electrical quotations with customer snapshots, GST breakdown, and atomic quote numbering.
             {numberingConfig && (
-              <span className="ml-2 inline-flex items-center rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-xs font-mono text-slate-700">
+              <span className="ml-2 inline-flex items-center rounded-md border border-[#DFE6EF] bg-[#F5F7FB] px-2 py-0.5 text-xs font-mono text-slate-700">
                 Next: {numberingConfig.next_number_preview}
               </span>
             )}
@@ -320,7 +320,7 @@ function QuotationsWorkspace({
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
               placeholder="Search quote #, title, project, or customer..."
-              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-[#192943]"
             />
           </div>
 
@@ -332,7 +332,7 @@ function QuotationsWorkspace({
                 setPage(1)
                 setStatusFilter(e.target.value as QuotationStatusFilter)
               }}
-              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-[#192943]"
             >
               <option value="active">Active</option>
               <option value="archived">Archived</option>
@@ -346,7 +346,7 @@ function QuotationsWorkspace({
                 setPage(1)
                 setQuoteStatusFilter(e.target.value as QuotationStatus | '')
               }}
-              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-[#192943]"
             >
               <option value="">All Lifecycle Stages</option>
               <option value="draft">Draft</option>
@@ -365,7 +365,7 @@ function QuotationsWorkspace({
                   setPage(1)
                   setCustomerFilter(e.target.value)
                 }}
-                className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 max-w-[190px]"
+                className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-[#192943] max-w-[190px]"
               >
                 <option value="">All Customers</option>
                 {customers.map((c) => (
@@ -383,7 +383,7 @@ function QuotationsWorkspace({
                 setPage(1)
                 setRevisionScope(e.target.value as 'all' | 'latest_only')
               }}
-              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-[#192943]"
             >
               <option value="all">All Revisions</option>
               <option value="latest_only">Latest Revision Only</option>
@@ -397,7 +397,7 @@ function QuotationsWorkspace({
                 setPage(1)
                 setDateFrom(e.target.value)
               }}
-              className="rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900"
+              className="rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-[#192943]"
             />
             <input
               type="date"
@@ -407,7 +407,7 @@ function QuotationsWorkspace({
                 setPage(1)
                 setDateTo(e.target.value)
               }}
-              className="rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900"
+              className="rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-[#192943]"
             />
 
             <select
@@ -422,7 +422,7 @@ function QuotationsWorkspace({
                 setSortBy(field)
                 setSortDir(dir)
               }}
-              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-[#192943]"
             >
               <option value="quotation_date:desc">Quote Date (Newest)</option>
               <option value="quotation_date:asc">Quote Date (Oldest)</option>
@@ -437,12 +437,12 @@ function QuotationsWorkspace({
         </div>
 
         {loading && quotations.length === 0 ? (
-          <div className="py-12 text-center text-sm text-slate-600" role="status">
+          <div className="py-12 text-center text-sm text-[#566982]" role="status">
             Loading quotations...
           </div>
         ) : quotations.length === 0 ? (
           <div className="py-12 text-center space-y-3">
-            <p className="text-sm text-slate-600">
+            <p className="text-sm text-[#566982]">
               {searchQuery
                 ? 'No quotations matched your search filter.'
                 : 'No quotations yet for this company.'}
@@ -456,7 +456,7 @@ function QuotationsWorkspace({
         ) : (
           <div className="overflow-x-auto">
             <table className="min-w-full divide-y divide-slate-200 text-sm">
-              <thead className="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wide text-slate-600">
+              <thead className="bg-[#F5F7FB] text-left text-xs font-semibold uppercase tracking-wide text-[#566982]">
                 <tr>
                   <th className="px-3 py-2.5">Quote #</th>
                   <th className="px-3 py-2.5">Title & Project</th>
@@ -469,28 +469,28 @@ function QuotationsWorkspace({
               </thead>
               <tbody className="divide-y divide-slate-100 bg-white">
                 {quotations.map((quote) => (
-                  <tr key={quote.id} className="hover:bg-slate-50/70">
-                    <td className="px-3 py-3 font-mono text-xs font-semibold text-slate-900 whitespace-nowrap">
+                  <tr key={quote.id} className="hover:bg-[#F5F7FB]/70">
+                    <td className="px-3 py-3 font-mono text-xs font-semibold text-[#192943] whitespace-nowrap">
                       <Link
                         to={`/quotations/${quote.id}`}
                         className="text-amber-800 hover:underline"
                       >
                         {quote.quotation_number}
                       </Link>
-                      <span className="ml-1.5 text-[11px] font-normal text-slate-500">
+                      <span className="ml-1.5 text-[11px] font-normal text-[#566982]">
                         v{quote.version}
                       </span>
                     </td>
                     <td className="px-3 py-3">
-                      <div className="font-medium text-slate-900">{quote.title}</div>
+                      <div className="font-medium text-[#192943]">{quote.title}</div>
                       {quote.project_name && (
-                        <div className="text-xs text-slate-500">{quote.project_name}</div>
+                        <div className="text-xs text-[#566982]">{quote.project_name}</div>
                       )}
                     </td>
                     <td className="px-3 py-3">
-                      <div className="text-slate-900">{quote.customer_name_snapshot}</div>
+                      <div className="text-[#192943]">{quote.customer_name_snapshot}</div>
                       {quote.customer_business_name_snapshot && (
-                        <div className="text-xs text-slate-500">
+                        <div className="text-xs text-[#566982]">
                           {quote.customer_business_name_snapshot}
                         </div>
                       )}
@@ -498,7 +498,7 @@ function QuotationsWorkspace({
                     <td className="px-3 py-3 text-xs text-slate-700 whitespace-nowrap">
                       <div>{quote.quotation_date}</div>
                       {quote.validity_date && (
-                        <div className="text-slate-500">Valid: {quote.validity_date}</div>
+                        <div className="text-[#566982]">Valid: {quote.validity_date}</div>
                       )}
                     </td>
                     <td className="px-3 py-3 whitespace-nowrap">
@@ -512,21 +512,21 @@ function QuotationsWorkspace({
                                 : quote.status === 'rejected'
                                   ? 'bg-rose-50 text-rose-800 border border-rose-200'
                                   : quote.status === 'superseded' || quote.status === 'expired'
-                                    ? 'bg-slate-100 text-slate-600 border border-slate-300'
+                                    ? 'bg-slate-100 text-[#566982] border border-slate-300'
                                     : 'bg-amber-50 text-amber-800 border border-amber-200'
-                            : 'bg-slate-100 text-slate-600 border border-slate-200'
+                            : 'bg-slate-100 text-[#566982] border border-[#DFE6EF]'
                         }`}
                       >
                         {quote.is_active ? quote.status : 'archived'}
                       </span>
                       {quote.revision_number > 1 && (
-                        <span className="ml-1 inline-flex rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
+                        <span className="ml-1 inline-flex rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-[#566982]">
                           R{quote.revision_number}
                         </span>
                       )}
                     </td>
                     <td className="px-3 py-3 text-right whitespace-nowrap">
-                      <div className="font-semibold text-slate-900">
+                      <div className="font-semibold text-[#192943]">
                         {formatMoney(quote.grand_total, quote.currency_code)}
                       </div>
                       {Number(quote.total_received || 0) > 0 && (
@@ -617,7 +617,7 @@ function QuotationsWorkspace({
           </div>
         )}
 
-        <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100 text-xs text-slate-600">
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100 text-xs text-[#566982]">
           <span>
             Showing page {page} of {totalPages} ({total} total)
           </span>
@@ -714,13 +714,13 @@ function QuotationsWorkspace({
           role="dialog"
           aria-modal="true"
           aria-labelledby="archive-quote-title"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#225BDC]/45 p-4"
         >
           <Card className="w-full max-w-md p-6 space-y-4 bg-white">
-            <h2 id="archive-quote-title" className="text-lg font-semibold text-slate-900">
+            <h2 id="archive-quote-title" className="text-lg font-semibold text-[#192943]">
               Archive quotation?
             </h2>
-            <p className="text-sm text-slate-600">
+            <p className="text-sm text-[#566982]">
               Quotation <strong>{archiveTarget.quotation_number}</strong> ({archiveTarget.title}) will be moved to Archived. Its assigned number remains preserved.
             </p>
             <div className="flex justify-end gap-2">
@@ -764,7 +764,7 @@ export function QuotationsPage() {
           activeRole={activeRole}
         />
       ) : (
-        <Card className="p-6 text-sm text-slate-600">
+        <Card className="p-6 text-sm text-[#566982]">
           Select an active company to view quotations.
         </Card>
       )}

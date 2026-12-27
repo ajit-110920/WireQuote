@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+﻿import { useEffect, useState } from 'react'
 import { CustomerDetailModal } from '@/components/customers/CustomerDetailModal'
 import { CustomerFormModal } from '@/components/customers/CustomerFormModal'
 import { DashboardLayout } from '@/components/layout/DashboardLayout'
@@ -266,17 +266,17 @@ function CustomersWorkspace({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col gap-4 rounded-xl border border-slate-200 bg-white p-6 shadow-sm sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex flex-col gap-4 rounded-xl border border-[#DFE6EF] bg-white p-6 shadow-sm sm:flex-row sm:items-center sm:justify-between">
         <div>
           <div className="flex flex-wrap items-center gap-2">
-            <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+            <h1 className="text-2xl font-bold tracking-tight text-[#192943]">
               Customers
             </h1>
             <span className="inline-flex items-center rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-700">
               {companyName}
             </span>
           </div>
-          <p className="mt-1 text-sm text-slate-600">
+          <p className="mt-1 text-sm text-[#566982]">
             Manage residential homeowners, builders, and commercial clients for{' '}
             {companyName}.
           </p>
@@ -304,7 +304,7 @@ function CustomersWorkspace({
         </Alert>
       ) : null}
 
-      <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+      <div className="rounded-xl border border-[#DFE6EF] bg-white p-4 shadow-sm">
         <div className="grid gap-3 md:grid-cols-12">
           <div className="md:col-span-5">
             <label htmlFor="customer-search" className="sr-only">
@@ -320,7 +320,7 @@ function CustomersWorkspace({
                   setPage(1)
                 }}
                 placeholder="Search by name, business, email, or phone..."
-                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-amber-500 focus:outline-none focus:ring-2 focus:ring-amber-500/20"
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-[#192943] placeholder:text-slate-400 focus:border-amber-500 focus:outline-none focus:ring-2 focus:ring-amber-500/20"
               />
             </div>
           </div>
@@ -336,7 +336,7 @@ function CustomersWorkspace({
                 setStatusFilter(event.target.value as CustomerStatusFilter)
                 setPage(1)
               }}
-              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-amber-500 focus:outline-none focus:ring-2 focus:ring-amber-500/20"
+              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-[#192943] focus:border-amber-500 focus:outline-none focus:ring-2 focus:ring-amber-500/20"
             >
               <option value="active">Active</option>
               <option value="archived">Archived</option>
@@ -355,7 +355,7 @@ function CustomersWorkspace({
                 setTypeFilter(event.target.value as '' | CustomerType)
                 setPage(1)
               }}
-              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-amber-500 focus:outline-none focus:ring-2 focus:ring-amber-500/20"
+              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-[#192943] focus:border-amber-500 focus:outline-none focus:ring-2 focus:ring-amber-500/20"
             >
               <option value="">All types</option>
               <option value="individual">Individual</option>
@@ -374,7 +374,7 @@ function CustomersWorkspace({
                 setSortOption(event.target.value as SortOption)
                 setPage(1)
               }}
-              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-amber-500 focus:outline-none focus:ring-2 focus:ring-amber-500/20"
+              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-[#192943] focus:border-amber-500 focus:outline-none focus:ring-2 focus:ring-amber-500/20"
             >
               <option value="created_at:desc">Newest first</option>
               <option value="created_at:asc">Oldest first</option>
@@ -403,25 +403,25 @@ function CustomersWorkspace({
         </div>
       ) : loading ? (
         <div
-          className="rounded-xl border border-slate-200 bg-white p-10 text-center shadow-sm"
+          className="rounded-xl border border-[#DFE6EF] bg-white p-10 text-center shadow-sm"
           role="status"
           aria-live="polite"
         >
           <div className="mx-auto h-7 w-7 animate-spin rounded-full border-2 border-slate-300 border-t-amber-600" />
-          <p className="mt-3 text-sm font-medium text-slate-600">
+          <p className="mt-3 text-sm font-medium text-[#566982]">
             Loading customers…
           </p>
         </div>
       ) : customers.length === 0 ? (
         <div className="rounded-xl border border-dashed border-slate-300 bg-white p-10 text-center shadow-sm">
-          <h2 className="text-base font-semibold text-slate-900">
+          <h2 className="text-base font-semibold text-[#192943]">
             {hasSearchOrTypeFilters
               ? 'No matching customers'
               : statusFilter === 'archived'
                 ? 'No archived customers'
                 : 'No customers yet'}
           </h2>
-          <p className="mt-1 text-sm text-slate-600">
+          <p className="mt-1 text-sm text-[#566982]">
             {hasActiveFilters
               ? 'Try adjusting your search term or filter criteria.'
               : 'Add your first customer to start building company client records.'}
@@ -444,8 +444,8 @@ function CustomersWorkspace({
           </div>
         </div>
       ) : (
-        <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
-          <div className="hidden border-b border-slate-200 bg-slate-50 px-5 py-3 text-xs font-semibold uppercase tracking-wide text-slate-500 md:grid md:grid-cols-12 md:gap-4">
+        <div className="overflow-hidden rounded-xl border border-[#DFE6EF] bg-white shadow-sm">
+          <div className="hidden border-b border-[#DFE6EF] bg-[#F5F7FB] px-5 py-3 text-xs font-semibold uppercase tracking-wide text-[#566982] md:grid md:grid-cols-12 md:gap-4">
             <div className="md:col-span-4">Customer</div>
             <div className="md:col-span-3">Contact</div>
             <div className="md:col-span-2">Location</div>
@@ -457,14 +457,14 @@ function CustomersWorkspace({
             {customers.map((customer) => (
               <li
                 key={customer.id}
-                className="grid grid-cols-1 gap-3 px-5 py-4 transition-colors hover:bg-slate-50/70 md:grid-cols-12 md:items-center md:gap-4"
+                className="grid grid-cols-1 gap-3 px-5 py-4 transition-colors hover:bg-[#F5F7FB]/70 md:grid-cols-12 md:items-center md:gap-4"
               >
                 <div className="md:col-span-4">
                   <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
                       onClick={() => setDetailCustomer(customer)}
-                      className="text-left text-sm font-semibold text-slate-900 hover:text-amber-700"
+                      className="text-left text-sm font-semibold text-[#192943] hover:text-amber-700"
                     >
                       {customer.name}
                     </button>
@@ -473,7 +473,7 @@ function CustomersWorkspace({
                     </span>
                   </div>
                   {customer.business_name ? (
-                    <p className="mt-0.5 text-xs text-slate-600">
+                    <p className="mt-0.5 text-xs text-[#566982]">
                       {customer.business_name}
                     </p>
                   ) : null}
@@ -481,12 +481,12 @@ function CustomersWorkspace({
 
                 <div className="text-sm text-slate-700 md:col-span-3">
                   <p className="truncate">{customer.email ?? '—'}</p>
-                  <p className="text-xs text-slate-500">
+                  <p className="text-xs text-[#566982]">
                     {customer.phone ?? 'No phone'}
                   </p>
                 </div>
 
-                <div className="text-xs text-slate-600 md:col-span-2">
+                <div className="text-xs text-[#566982] md:col-span-2">
                   {formatCustomerLocation(customer)}
                 </div>
 
@@ -495,7 +495,7 @@ function CustomersWorkspace({
                     className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ${
                       customer.is_active
                         ? 'bg-emerald-50 text-emerald-700'
-                        : 'bg-slate-100 text-slate-600'
+                        : 'bg-slate-100 text-[#566982]'
                     }`}
                   >
                     {customer.is_active ? 'Active' : 'Archived'}
@@ -526,7 +526,7 @@ function CustomersWorkspace({
             ))}
           </ul>
 
-          <div className="flex flex-col gap-3 border-t border-slate-200 bg-slate-50 px-5 py-3 text-xs text-slate-600 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-col gap-3 border-t border-[#DFE6EF] bg-[#F5F7FB] px-5 py-3 text-xs text-[#566982] sm:flex-row sm:items-center sm:justify-between">
             <span>
               Showing {startItem}–{endItem} of {total} customer
               {total === 1 ? '' : 's'}

@@ -7,6 +7,7 @@ import { Card } from '@/components/ui/Card'
 import { Input } from '@/components/ui/Input'
 import { useAuth } from '@/context/auth-context'
 import { useTenant } from '@/context/tenant-context'
+import { CustomerPicker } from '@/components/customers/CustomerPicker'
 import { RateSuggestionBadgeCard } from '@/components/quotations/RateSuggestionPanel'
 import {
   ApiError,
@@ -171,6 +172,7 @@ function NLQuotationWorkspace({
   const [rateUndoMap, setRateUndoMap] = useState<Record<number, { rate: string | null; source: NLProposalItem['rate_source'] }>>({})
   const [suggestingRates, setSuggestingRates] = useState(false)
   const [showBulkRateConfirm, setShowBulkRateConfirm] = useState(false)
+  const [showMoreTerms, setShowMoreTerms] = useState(false)
 
   const [generating, setGenerating] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -196,35 +198,44 @@ function NLQuotationWorkspace({
     return () => controller.abort()
   }, [accessToken, companyId])
 
-  const applyProposalState = useCallback((res: NLQuotationProposalResponse) => {
-    setProposal(res)
-    setSections(res.sections)
-    setItems(res.items)
-    setQuotationTitle(res.commercial_terms.quotation_title || 'Electrical Works Quotation')
-    setProjectName(res.commercial_terms.project_name ?? '')
-    setPlaceOfSupply(res.commercial_terms.place_of_supply_state ?? '')
-    setGstPricingMode(res.commercial_terms.gst_pricing_mode)
-    setTaxMode(res.commercial_terms.tax_mode)
-    setQuoteDiscountType(res.commercial_terms.quote_discount_type)
-    setQuoteDiscountValue(res.commercial_terms.quote_discount_value)
-    setRequestedAdvanceType(res.commercial_terms.requested_advance_type)
-    setRequestedAdvanceValue(res.commercial_terms.requested_advance_value)
-    setPaymentTerms(res.commercial_terms.payment_terms ?? '')
-    if (res.commercial_terms.validity_days) {
-      setValidityDays(String(res.commercial_terms.validity_days))
-    }
-    setCustomerNotes(res.commercial_terms.customer_notes ?? '')
-    if (res.customer_resolution.selected_customer) {
-      setSelectedCustomerId(res.customer_resolution.selected_customer.id)
-      if (!res.commercial_terms.place_of_supply_state && res.customer_resolution.selected_customer.state) {
-        setPlaceOfSupply(res.customer_resolution.selected_customer.state)
+  const applyProposalState = useCallback(
+    (res: NLQuotationProposalResponse, preserveUserEdits = false) => {
+      setProposal(res)
+      setSections(res.sections)
+      setItems(res.items)
+      if (!preserveUserEdits) {
+        setQuotationTitle(res.commercial_terms.quotation_title || 'Electrical Works Quotation')
+        setProjectName(res.commercial_terms.project_name ?? '')
+        setPlaceOfSupply(res.commercial_terms.place_of_supply_state ?? '')
+        setGstPricingMode(res.commercial_terms.gst_pricing_mode)
+        setTaxMode(res.commercial_terms.tax_mode)
+        setQuoteDiscountType(res.commercial_terms.quote_discount_type)
+        setQuoteDiscountValue(res.commercial_terms.quote_discount_value)
+        setRequestedAdvanceType(res.commercial_terms.requested_advance_type)
+        setRequestedAdvanceValue(res.commercial_terms.requested_advance_value)
+        setPaymentTerms(res.commercial_terms.payment_terms ?? '')
+        if (res.commercial_terms.validity_days) {
+          setValidityDays(String(res.commercial_terms.validity_days))
+        }
+        setCustomerNotes(res.commercial_terms.customer_notes ?? '')
+        if (res.customer_resolution.selected_customer) {
+          setSelectedCustomerId(res.customer_resolution.selected_customer.id)
+          if (
+            !res.commercial_terms.place_of_supply_state &&
+            res.customer_resolution.selected_customer.state
+          ) {
+            setPlaceOfSupply(res.customer_resolution.selected_customer.state)
+          }
+        }
       }
-    }
-  }, [])
+    },
+    [],
+  )
 
   const runGenerate = async (opts?: {
     preserve?: NLPreservedItemInput[]
     answers?: NLClarificationAnswer[]
+    preserveUserEdits?: boolean
   }) => {
     const trimmed = promptText.trim()
     if (trimmed.length < 3) {
@@ -253,7 +264,7 @@ function NLQuotationWorkspace({
         controller.signal,
       )
       if (controller.signal.aborted || res.company_id !== companyId) return
-      applyProposalState(res)
+      applyProposalState(res, Boolean(opts?.preserveUserEdits))
       setNotice(
         `Generated temporary working proposal via ${res.extraction_mode === 'ai_structured' ? 'AI structured extraction' : 'deterministic parser'} (${res.items.length} item(s), ${res.latency_ms} ms). No quotation draft or number has been created yet.`,
       )
@@ -320,8 +331,66 @@ function NLQuotationWorkspace({
   ) => {
     const cleaned = answerText.trim()
     if (!cleaned) return
+
+    // Never regenerate the AI proposal just to enter a manual selling rate or quantity!
+    if (q.category === 'missing_rate' && q.target_item_index !== null) {
+      const parsedRate = Number(cleaned)
+      if (!Number.isFinite(parsedRate) || parsedRate < 0) {
+        setError('Please enter a valid non-negative selling rate.')
+        return
+      }
+      setError(null)
+      setItems((prev) =>
+        prev.map((it) =>
+          it.item_index === q.target_item_index
+            ? {
+                ...it,
+                unit_price: parsedRate.toFixed(2),
+                rate_source: 'manual_entry',
+                missing_fields: it.missing_fields.filter((f) => f !== 'rate'),
+              }
+            : it,
+        ),
+      )
+      setClarificationDrafts((prev) => {
+        const next = { ...prev }
+        delete next[q.question_id]
+        return next
+      })
+      setNotice('Updated selling rate directly on the line item without regenerating the proposal.')
+      return
+    }
+
+    if (q.category === 'missing_quantity' && q.target_item_index !== null) {
+      const parsedQty = Number(cleaned)
+      if (!Number.isFinite(parsedQty) || parsedQty <= 0) {
+        setError('Please enter a valid quantity greater than 0.')
+        return
+      }
+      setError(null)
+      setItems((prev) =>
+        prev.map((it) =>
+          it.item_index === q.target_item_index
+            ? {
+                ...it,
+                quantity: parsedQty.toString(),
+                missing_fields: it.missing_fields.filter((f) => f !== 'quantity'),
+              }
+            : it,
+        ),
+      )
+      setClarificationDrafts((prev) => {
+        const next = { ...prev }
+        delete next[q.question_id]
+        return next
+      })
+      setNotice('Updated quantity directly on the line item without regenerating the proposal.')
+      return
+    }
+
     void runGenerate({
       preserve: buildPreservedItems(),
+      preserveUserEdits: true,
       answers: [
         {
           question_id: q.question_id,
@@ -686,13 +755,13 @@ function NLQuotationWorkspace({
     <div className="space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <p className="text-xs font-medium uppercase tracking-wide text-indigo-700">
+          <p className="text-xs font-medium uppercase tracking-wide text-[#225BDC]">
             Natural Language Quotation Builder
           </p>
-          <h1 className="text-2xl font-semibold tracking-tight text-slate-900">
+          <h1 className="text-2xl font-semibold tracking-tight text-[#192943]">
             Create Quotation with AI — {companyName}
           </h1>
-          <p className="text-sm text-slate-600 mt-1">
+          <p className="text-sm text-[#566982] mt-1">
             Describe work in English, Hindi, Marathi, or mixed BOQ notes. Proposals are temporary until you explicitly create a draft.
           </p>
         </div>
@@ -719,7 +788,7 @@ function NLQuotationWorkspace({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <label
             htmlFor="nl-quotation-prompt"
-            className="text-sm font-semibold text-slate-900"
+            className="text-sm font-semibold text-[#192943]"
           >
             Describe electrical work or paste BOQ
           </label>
@@ -747,7 +816,7 @@ function NLQuotationWorkspace({
           placeholder={
             'Example:\nCustomer: Apex Industrial Park\n100 metres of 4 Core 16 sq mm XLPE Armoured Cable\n5 units of 32A DP MCB\n40% advance, valid for 30 days'
           }
-          className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900"
+          className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm text-[#192943]"
         />
 
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -830,93 +899,39 @@ function NLQuotationWorkspace({
             </Alert>
           )}
 
-          {/* Customer & Commercial Details Confirmation */}
-          <Card className="p-5 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-base font-semibold text-slate-900">
-                1. Customer &amp; Commercial Terms Confirmation
-              </h2>
-              <span className="text-xs text-slate-500">
-                Mode: {proposal.extraction_mode} · Languages:{' '}
-                {proposal.detected_languages.join(', ')} · AI Calls: {proposal.ai_requests_made}
-              </span>
-            </div>
-
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-              <div>
-                <label
-                  htmlFor="nl-customer-select"
-                  className="block text-xs font-medium text-slate-700 mb-1"
-                >
-                  Customer * ({proposal.customer_resolution.status})
-                </label>
-                <select
+          {/* Design A Clean Context Strip + Collapsible Terms */}
+          <Card className="p-4 space-y-3">
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-4 items-end">
+              <div className="md:col-span-1">
+                <CustomerPicker
                   id="nl-customer-select"
+                  ariaLabel="Customer"
+                  label="Customer"
+                  accessToken={accessToken}
+                  companyId={companyId}
+                  customers={customers}
                   value={selectedCustomerId}
-                  onChange={(e) => {
-                    setSelectedCustomerId(e.target.value)
-                    const found = customers.find((c) => c.id === e.target.value)
+                  canCreate={canEdit}
+                  required
+                  statusBadge={proposal.customer_resolution.status}
+                  placeholder="-- Select active customer --"
+                  onChange={(custId, found) => {
+                    setSelectedCustomerId(custId)
                     if (found?.state && !placeOfSupply) {
                       setPlaceOfSupply(found.state)
                     }
                   }}
-                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
-                >
-                  <option value="">-- Select active customer --</option>
-                  {customers.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}
-                      {c.city ? ` (${c.city})` : ''}
-                    </option>
-                  ))}
-                </select>
+                  onCustomerCreated={(created) => {
+                    setCustomers((prev) =>
+                      prev.some((c) => c.id === created.id) ? prev : [created, ...prev],
+                    )
+                  }}
+                />
               </div>
-              <Input
-                label="Quotation title"
-                value={quotationTitle}
-                onChange={(e) => setQuotationTitle(e.target.value)}
-              />
               <Input
                 label="Project / Site"
                 value={projectName}
                 onChange={(e) => setProjectName(e.target.value)}
-              />
-              <Input
-                label="Place of supply state"
-                value={placeOfSupply}
-                onChange={(e) => setPlaceOfSupply(e.target.value)}
-              />
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  GST Pricing Mode
-                </label>
-                <select
-                  value={gstPricingMode}
-                  onChange={(e) => setGstPricingMode(e.target.value as GstPricingMode)}
-                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
-                >
-                  <option value="exclusive">Exclusive (GST extra)</option>
-                  <option value="inclusive">Inclusive of GST</option>
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Tax Split Mode
-                </label>
-                <select
-                  value={taxMode}
-                  onChange={(e) => setTaxMode(e.target.value as TaxMode)}
-                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
-                >
-                  <option value="auto">Auto (based on states)</option>
-                  <option value="cgst_sgst">CGST + SGST</option>
-                  <option value="igst">IGST</option>
-                </select>
-              </div>
-              <Input
-                label="Payment terms"
-                value={paymentTerms}
-                onChange={(e) => setPaymentTerms(e.target.value)}
               />
               <Input
                 label="Validity (days)"
@@ -924,86 +939,244 @@ function NLQuotationWorkspace({
                 value={validityDays}
                 onChange={(e) => setValidityDays(e.target.value)}
               />
-              <Input
-                label="Customer notes"
-                value={customerNotes}
-                onChange={(e) => setCustomerNotes(e.target.value)}
-              />
+              <div>
+                <label className="block text-xs font-medium text-[#566982] mb-1">
+                  GST Pricing Mode
+                </label>
+                <select
+                  value={gstPricingMode}
+                  onChange={(e) => setGstPricingMode(e.target.value as GstPricingMode)}
+                  className="w-full rounded-lg border border-[#CBD5E1] bg-white px-3 py-2 text-sm text-[#192943]"
+                >
+                  <option value="exclusive">Exclusive (GST extra)</option>
+                  <option value="inclusive">Inclusive of GST</option>
+                </select>
+              </div>
             </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#DFE6EF] pt-2.5 text-xs">
+              <span className="text-[#566982]">
+                {quotationTitle || 'Electrical Works Quotation'}
+                {placeOfSupply ? ` · ${placeOfSupply}` : ''}
+                {Number(quoteDiscountValue) > 0
+                  ? ` · ${quoteDiscountValue}${quoteDiscountType === 'percentage' ? '%' : ` ${currencyCode}`} discount`
+                  : ''}
+                {Number(requestedAdvanceValue) > 0
+                  ? ` · ${requestedAdvanceValue}${requestedAdvanceType === 'percentage' ? '%' : ` ${currencyCode}`} advance`
+                  : ''}
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowMoreTerms((prev) => !prev)}
+                className="font-medium text-[#225BDC] hover:underline cursor-pointer"
+              >
+                {showMoreTerms ? 'Hide terms & options' : 'Edit terms & options'}
+              </button>
+            </div>
+
+            {showMoreTerms && (
+              <div className="grid grid-cols-1 gap-3 border-t border-[#DFE6EF] pt-3 md:grid-cols-3">
+                <Input
+                  label="Quotation title"
+                  value={quotationTitle}
+                  onChange={(e) => setQuotationTitle(e.target.value)}
+                />
+                <Input
+                  label="Place of supply state"
+                  value={placeOfSupply}
+                  onChange={(e) => setPlaceOfSupply(e.target.value)}
+                />
+                <div>
+                  <label className="block text-xs font-medium text-[#566982] mb-1">
+                    Tax Split Mode
+                  </label>
+                  <select
+                    value={taxMode}
+                    onChange={(e) => setTaxMode(e.target.value as TaxMode)}
+                    className="w-full rounded-lg border border-[#CBD5E1] bg-white px-3 py-2 text-sm text-[#192943]"
+                  >
+                    <option value="auto">Auto (based on states)</option>
+                    <option value="cgst_sgst">CGST + SGST</option>
+                    <option value="igst">IGST</option>
+                  </select>
+                </div>
+                <Input
+                  label="Payment terms"
+                  value={paymentTerms}
+                  onChange={(e) => setPaymentTerms(e.target.value)}
+                />
+                <Input
+                  label="Customer notes"
+                  value={customerNotes}
+                  onChange={(e) => setCustomerNotes(e.target.value)}
+                />
+                <div className="flex items-end">
+                  <span className="text-[11px] text-[#889AB3]">
+                    {proposal.extraction_mode} · {proposal.detected_languages.join(', ')} · AI calls: {proposal.ai_requests_made}
+                  </span>
+                </div>
+              </div>
+            )}
           </Card>
 
-          {/* Intelligent Clarifications */}
-          {proposal.clarifications.length > 0 && (
-            <Card className="p-5 space-y-3 border-amber-200 bg-amber-50/40">
-              <h2 className="text-base font-semibold text-amber-950">
-                2. Clarifications Needed ({proposal.clarifications.length})
-              </h2>
-              <div className="space-y-3">
-                {proposal.clarifications.map((q) => (
+          {/* Intelligent Clarifications — non-redundant (missing rates & quantities are entered inline below) */}
+          {(() => {
+            const missingRateItems = items
+              .map((it, idx) => ({ it, idx }))
+              .filter(({ it }) => {
+                const raw = (it.unit_price ?? '').trim()
+                return raw === '' || !Number.isFinite(Number(raw)) || Number(raw) < 0
+              })
+            const missingQtyItems = items
+              .map((it, idx) => ({ it, idx }))
+              .filter(({ it }) => {
+                const raw = (it.quantity ?? '').trim()
+                return raw === '' || !Number.isFinite(Number(raw)) || Number(raw) <= 0
+              })
+            const nonInlineClarifications = proposal.clarifications.filter(
+              (q) => q.category !== 'missing_rate' && q.category !== 'missing_quantity',
+            )
+            if (
+              nonInlineClarifications.length === 0 &&
+              missingRateItems.length === 0 &&
+              missingQtyItems.length === 0
+            ) {
+              return null
+            }
+            const focusField = (ariaLabel: string) => {
+              const el = document.querySelector<HTMLInputElement>(`input[aria-label="${ariaLabel}"]`)
+              if (el) {
+                el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+                el.focus()
+                el.select()
+              }
+            }
+            return (
+              <Card
+                data-testid="nl-clarifications-card"
+                className="p-5 space-y-3 border-amber-200 bg-[#FFF8E7]/70"
+              >
+                <h2 className="text-base font-semibold text-[#8C5508]">
+                  2. Clarifications Needed ({nonInlineClarifications.length + missingRateItems.length + missingQtyItems.length})
+                </h2>
+
+                {(missingRateItems.length > 0 || missingQtyItems.length > 0) && (
                   <div
-                    key={q.question_id}
-                    className="rounded-lg border border-amber-200 bg-white p-3 space-y-2 text-xs"
+                    data-testid="nl-missing-inline-banner"
+                    className="rounded-lg border border-amber-300 bg-white p-3 text-xs text-[#192943] flex flex-wrap items-center justify-between gap-2"
                   >
-                    <p className="font-medium text-slate-900">{q.prompt}</p>
-                    {q.options.length > 0 && (
-                      <div className="flex flex-wrap gap-2">
-                        {q.options.map((opt) => (
-                          <Button
-                            key={opt.option_id}
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            onClick={() =>
-                              handleAnswerClarification(q, opt.label, opt.option_id)
-                            }
-                          >
-                            {opt.label}
-                          </Button>
-                        ))}
-                      </div>
-                    )}
-                    {q.allow_custom_input && (
-                      <div className="flex gap-2 max-w-sm">
-                        <input
-                          type="text"
-                          value={clarificationDrafts[q.question_id] ?? ''}
-                          onChange={(e) =>
-                            setClarificationDrafts((prev) => ({
-                              ...prev,
-                              [q.question_id]: e.target.value,
-                            }))
-                          }
-                          placeholder="Enter value..."
-                          className="flex-1 rounded border border-slate-300 px-2.5 py-1 text-xs"
-                        />
+                    <p>
+                      Enter missing values directly in the highlighted line-item fields below:{' '}
+                      {missingRateItems.length > 0 && (
+                        <strong>{missingRateItems.length} rate(s) missing</strong>
+                      )}
+                      {missingRateItems.length > 0 && missingQtyItems.length > 0 && ' · '}
+                      {missingQtyItems.length > 0 && (
+                        <strong>{missingQtyItems.length} quantity(ies) missing</strong>
+                      )}
+                      .
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      {missingRateItems.length > 0 && (
                         <Button
                           type="button"
+                          variant="outline"
                           size="sm"
                           onClick={() =>
-                            handleAnswerClarification(
-                              q,
-                              clarificationDrafts[q.question_id] ?? '',
-                            )
+                            focusField(`Proposal item ${missingRateItems[0].idx + 1} rate`)
                           }
                         >
-                          Apply
+                          Jump to first missing rate
                         </Button>
-                      </div>
-                    )}
+                      )}
+                      {missingQtyItems.length > 0 && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() =>
+                            focusField(`Proposal item ${missingQtyItems[0].idx + 1} quantity`)
+                          }
+                        >
+                          Jump to first missing qty
+                        </Button>
+                      )}
+                    </div>
                   </div>
-                ))}
-              </div>
-            </Card>
-          )}
+                )}
 
+                {nonInlineClarifications.length > 0 && (
+                  <div className="space-y-3">
+                    {nonInlineClarifications.map((q) => (
+                      <div
+                        key={q.question_id}
+                        className="rounded-lg border border-amber-200 bg-white p-3 space-y-2 text-xs"
+                      >
+                        <p className="font-medium text-[#192943]">{q.prompt}</p>
+                        {q.options.length > 0 && (
+                          <div className="flex flex-wrap gap-2">
+                            {q.options.map((opt) => (
+                              <Button
+                                key={opt.option_id}
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                onClick={() =>
+                                  handleAnswerClarification(q, opt.label, opt.option_id)
+                                }
+                              >
+                                {opt.label}
+                              </Button>
+                            ))}
+                          </div>
+                        )}
+                        {q.allow_custom_input && (
+                          <div className="flex gap-2 max-w-sm">
+                            <input
+                              type="text"
+                              value={clarificationDrafts[q.question_id] ?? ''}
+                              onChange={(e) =>
+                                setClarificationDrafts((prev) => ({
+                                  ...prev,
+                                  [q.question_id]: e.target.value,
+                                }))
+                              }
+                              placeholder="Enter value..."
+                              className="flex-1 rounded border border-[#CBD5E1] px-2.5 py-1 text-xs"
+                            />
+                            <Button
+                              type="button"
+                              size="sm"
+                              onClick={() =>
+                                handleAnswerClarification(
+                                  q,
+                                  clarificationDrafts[q.question_id] ?? '',
+                                )
+                              }
+                            >
+                              Apply
+                            </Button>
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </Card>
+            )
+          })()}
+
+          {/* Design A 2-column Editor + Sticky Quote Summary */}
+          <div className="grid grid-cols-1 gap-5 items-start lg:grid-cols-[minmax(0,1fr)_312px]">
+          <div className="space-y-5 min-w-0">
           {/* Editable Proposal Items */}
           <Card className="p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h2 className="text-base font-semibold text-slate-900">
+                <h2 className="text-base font-semibold text-[#192943]">
                   3. Review &amp; Edit Line Items ({items.length})
                 </h2>
-                <p className="text-xs text-slate-500">
+                <p className="text-xs text-[#566982]">
                   Breakdown: {materialCount} material · {serviceCount} labour/service ·{' '}
                   {customCount} custom
                 </p>
@@ -1071,7 +1244,7 @@ function NLQuotationWorkspace({
                   <div
                     key={`${it.item_index}-${idx}`}
                     data-testid={`nl-item-row-${idx}`}
-                    className="rounded-lg border border-slate-200 bg-white p-3 space-y-2.5"
+                    className="rounded-lg border border-[#DFE6EF] bg-white p-3 space-y-2.5"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                       <div className="flex flex-wrap items-center gap-2">
@@ -1082,7 +1255,7 @@ function NLQuotationWorkspace({
                         <span className={`rounded border px-1.5 py-0.5 font-medium ${badge.className}`}>
                           {badge.label}
                         </span>
-                        <span className="text-slate-500">
+                        <span className="text-[#566982]">
                           Match: {it.match_status} ({it.confidence_level})
                         </span>
                       </div>
@@ -1137,7 +1310,7 @@ function NLQuotationWorkspace({
 
                     <div className="grid grid-cols-1 gap-2 md:grid-cols-6">
                       <div className="md:col-span-2">
-                        <label className="block text-[11px] text-slate-600 mb-0.5">Name</label>
+                        <label className="block text-[11px] text-[#566982] mb-0.5">Name</label>
                         <input
                           type="text"
                           aria-label={`Proposal item ${idx + 1} name`}
@@ -1147,23 +1320,53 @@ function NLQuotationWorkspace({
                         />
                       </div>
                       <div>
-                        <label className="block text-[11px] text-slate-600 mb-0.5">Qty</label>
+                        <label className="block text-[11px] text-[#566982] mb-0.5">
+                          Qty{' '}
+                          {(!it.quantity || !Number.isFinite(Number(it.quantity)) || Number(it.quantity) <= 0) && (
+                            <span className="text-[#8C5508] font-semibold">· Missing</span>
+                          )}
+                        </label>
                         <input
                           type="number"
                           step="0.001"
                           aria-label={`Proposal item ${idx + 1} quantity`}
+                          aria-invalid={
+                            !it.quantity || !Number.isFinite(Number(it.quantity)) || Number(it.quantity) <= 0
+                              ? true
+                              : undefined
+                          }
                           value={it.quantity ?? ''}
                           placeholder="Required"
-                          onChange={(e) =>
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault()
+                              const nextEl = document.querySelector<HTMLInputElement>(
+                                `input[aria-label="Proposal item ${idx + 2} quantity"]`,
+                              )
+                              nextEl?.focus()
+                            }
+                          }}
+                          onChange={(e) => {
+                            const val = e.target.value
+                            const isValid = val !== '' && Number.isFinite(Number(val)) && Number(val) > 0
                             updateItem(idx, {
-                              quantity: e.target.value === '' ? null : e.target.value,
+                              quantity: val === '' ? null : val,
+                              missing_fields: isValid
+                                ? it.missing_fields.filter((f) => f !== 'quantity')
+                                : it.missing_fields.includes('quantity')
+                                  ? it.missing_fields
+                                  : [...it.missing_fields, 'quantity'],
                             })
-                          }
-                          className="w-full rounded border border-slate-300 px-2 py-1 text-xs"
+                          }}
+                          className={`w-full rounded-lg border px-2 py-1.5 text-xs ${
+                            !it.quantity || !Number.isFinite(Number(it.quantity)) || Number(it.quantity) <= 0
+                              ? 'border-[#8C5508] bg-[#FFF8E7]'
+                              : 'border-[#CBD5E1] bg-white'
+                          }`}
                         />
                       </div>
                       <div>
-                        <label className="block text-[11px] text-slate-600 mb-0.5">Unit</label>
+                        <label className="block text-[11px] text-[#566982] mb-0.5">Unit</label>
                         <input
                           type="text"
                           aria-label={`Proposal item ${idx + 1} unit`}
@@ -1174,30 +1377,59 @@ function NLQuotationWorkspace({
                               unit_symbol: e.target.value,
                             })
                           }
-                          className="w-full rounded border border-slate-300 px-2 py-1 text-xs"
+                          className="w-full rounded-lg border border-[#CBD5E1] bg-white px-2 py-1.5 text-xs"
                         />
                       </div>
                       <div>
-                        <label className="block text-[11px] text-slate-600 mb-0.5">
-                          Rate ({currencyCode})
+                        <label className="block text-[11px] text-[#566982] mb-0.5">
+                          Rate ({currencyCode}){' '}
+                          {(!it.unit_price || !Number.isFinite(Number(it.unit_price)) || Number(it.unit_price) < 0) && (
+                            <span className="text-[#8C5508] font-semibold">· Missing</span>
+                          )}
                         </label>
                         <input
                           type="number"
                           step="0.01"
                           aria-label={`Proposal item ${idx + 1} rate`}
+                          aria-invalid={
+                            !it.unit_price || !Number.isFinite(Number(it.unit_price)) || Number(it.unit_price) < 0
+                              ? true
+                              : undefined
+                          }
                           value={it.unit_price ?? ''}
                           placeholder="Required"
-                          onChange={(e) =>
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault()
+                              const nextEl = document.querySelector<HTMLInputElement>(
+                                `input[aria-label="Proposal item ${idx + 2} rate"]`,
+                              )
+                              nextEl?.focus()
+                              nextEl?.select()
+                            }
+                          }}
+                          onChange={(e) => {
+                            const val = e.target.value
+                            const isValid = val !== '' && Number.isFinite(Number(val)) && Number(val) >= 0
                             updateItem(idx, {
-                              unit_price: e.target.value === '' ? null : e.target.value,
-                              rate_source: e.target.value === '' ? 'missing' : 'manual_entry',
+                              unit_price: val === '' ? null : val,
+                              rate_source: val === '' ? 'missing' : 'manual_entry',
+                              missing_fields: isValid
+                                ? it.missing_fields.filter((f) => f !== 'rate')
+                                : it.missing_fields.includes('rate')
+                                  ? it.missing_fields
+                                  : [...it.missing_fields, 'rate'],
                             })
-                          }
-                          className="w-full rounded border border-slate-300 px-2 py-1 text-xs"
+                          }}
+                          className={`w-full rounded-lg border px-2 py-1.5 text-xs tabular-nums ${
+                            !it.unit_price || !Number.isFinite(Number(it.unit_price)) || Number(it.unit_price) < 0
+                              ? 'border-[#8C5508] bg-[#FFF8E7]'
+                              : 'border-[#CBD5E1] bg-white'
+                          }`}
                         />
                       </div>
                       <div>
-                        <label className="block text-[11px] text-slate-600 mb-0.5">GST %</label>
+                        <label className="block text-[11px] text-[#566982] mb-0.5">GST %</label>
                         <input
                           type="number"
                           step="0.01"
@@ -1219,7 +1451,7 @@ function NLQuotationWorkspace({
                         onDismiss={() => handleDismissRate(idx, rateSuggestions[idx])}
                       />
                     )}
-                    <p className="text-[11px] text-slate-500">Source: {it.source_text}</p>
+                    <p className="text-[11px] text-[#566982]">Source: {it.source_text}</p>
                     {it.warnings.length > 0 && (
                       <div className="rounded bg-amber-50 border border-amber-200 px-2 py-1 text-[11px] text-amber-900">
                         {it.warnings.map((w) => (
@@ -1235,8 +1467,8 @@ function NLQuotationWorkspace({
 
           {/* Separate Approved Historical Suggestions (Never Auto-Inserted) */}
           {proposal.historical_work_suggestions.length > 0 && (
-            <Card className="p-4 space-y-2 bg-slate-50">
-              <h3 className="text-sm font-semibold text-slate-900">
+            <Card className="p-4 space-y-2 bg-[#F5F7FB]">
+              <h3 className="text-sm font-semibold text-[#192943]">
                 Approved Historical Reference Suggestions (optional — not auto-added)
               </h3>
               <ul className="space-y-1 text-xs text-slate-700">
@@ -1249,93 +1481,144 @@ function NLQuotationWorkspace({
             </Card>
           )}
 
-          {/* Financial Summary & Explicit Create Draft Gate */}
-          <Card className="p-5 space-y-4">
-            <h2 className="text-base font-semibold text-slate-900">
-              4. Authoritative Financial Preview &amp; Create Draft
-            </h2>
-            <div className="grid grid-cols-2 gap-3 text-sm md:grid-cols-4">
-              <div>
-                <p className="text-xs text-slate-500">
-                  {incompleteItemsCount > 0 ? 'Partial Gross Subtotal' : 'Gross Subtotal'}
-                </p>
-                <p className="font-semibold">
-                  {formatMoney(
-                    effectiveCalcPreview?.gross_subtotal ?? proposal.financial_preview.subtotal_gross,
-                    currencyCode,
-                  )}
-                </p>
+          </div>
+
+          {/* Sticky Quote Summary (Design A) */}
+          <div className="space-y-4 lg:sticky lg:top-6">
+            <Card className="p-5 space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-base font-semibold text-[#192943]">
+                  Quote summary
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => setShowMoreTerms(true)}
+                  className="text-xs font-medium text-[#225BDC] hover:underline cursor-pointer"
+                >
+                  Edit terms
+                </button>
               </div>
-              <div>
-                <p className="text-xs text-slate-500">
-                  {incompleteItemsCount > 0 ? 'Partial Taxable Amount' : 'Taxable Amount'}
-                </p>
-                <p className="font-semibold">
-                  {formatMoney(
-                    effectiveCalcPreview?.taxable_amount ?? proposal.financial_preview.taxable_amount,
-                    currencyCode,
-                  )}
-                </p>
+
+              <div className="space-y-2 text-sm tabular-nums">
+                <div className="flex items-center justify-between text-[#566982]">
+                  <span>{incompleteItemsCount > 0 ? 'Partial subtotal' : 'Subtotal'}</span>
+                  <span className="font-medium text-[#192943]">
+                    {formatMoney(
+                      effectiveCalcPreview?.gross_subtotal ?? proposal.financial_preview.subtotal_gross,
+                      currencyCode,
+                    )}
+                  </span>
+                </div>
+                {Number(effectiveCalcPreview?.quote_discount_amount ?? proposal.financial_preview.quote_discount_amount ?? 0) > 0 && (
+                  <div className="flex items-center justify-between text-[#566982]">
+                    <span>Discount</span>
+                    <span className="font-medium text-[#00765F]">
+                      -{formatMoney(
+                        effectiveCalcPreview?.quote_discount_amount ?? proposal.financial_preview.quote_discount_amount,
+                        currencyCode,
+                      )}
+                    </span>
+                  </div>
+                )}
+                <div className="flex items-center justify-between border-t border-dashed border-[#DFE6EF] pt-2 text-[#566982]">
+                  <span>{incompleteItemsCount > 0 ? 'Partial taxable' : 'Taxable amount'}</span>
+                  <span className="font-medium text-[#192943]">
+                    {formatMoney(
+                      effectiveCalcPreview?.taxable_amount ?? proposal.financial_preview.taxable_amount,
+                      currencyCode,
+                    )}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between text-[#566982]">
+                  <span>{incompleteItemsCount > 0 ? 'Partial GST' : 'GST'}</span>
+                  <span className="font-medium text-[#192943]">
+                    {formatMoney(
+                      effectiveCalcPreview?.tax_amount ?? proposal.financial_preview.tax_amount,
+                      currencyCode,
+                    )}
+                  </span>
+                </div>
               </div>
-              <div>
-                <p className="text-xs text-slate-500">
-                  {incompleteItemsCount > 0 ? 'Partial Total GST' : 'Total GST'}
-                </p>
-                <p className="font-semibold">
-                  {formatMoney(
-                    effectiveCalcPreview?.tax_amount ?? proposal.financial_preview.tax_amount,
-                    currencyCode,
-                  )}
-                </p>
-              </div>
-              <div>
-                <p className="text-xs text-slate-500">
+
+              <div className="rounded-xl bg-[#EAF1FF] p-4 space-y-2 border border-[#D4E2FF]">
+                <p className="text-xs font-medium text-[#225BDC]">
                   {incompleteItemsCount > 0
-                    ? `Partial Estimate (${incompleteItemsCount} incomplete)`
-                    : 'Grand Total'}
+                    ? `Partial estimate (${incompleteItemsCount} incomplete)`
+                    : 'Grand total'}
                 </p>
-                <p className="font-bold text-slate-900" data-testid="nl-grand-total">
+                <p
+                  className="text-2xl font-bold tracking-tight text-[#225BDC] tabular-nums"
+                  data-testid="nl-grand-total"
+                >
                   {formatMoney(
                     effectiveCalcPreview?.grand_total ?? proposal.financial_preview.grand_total,
                     currencyCode,
                   )}
                 </p>
+                {incompleteItemsCount === 0 && effectiveCalcPreview && Number(effectiveCalcPreview.requested_advance_amount) > 0 && (
+                  <div className="flex items-center justify-between border-t border-[#CBD8F5] pt-2 text-xs text-[#192943]">
+                    <span>Requested advance</span>
+                    <span className="font-semibold tabular-nums">
+                      {formatMoney(effectiveCalcPreview.requested_advance_amount, currencyCode)}
+                    </span>
+                  </div>
+                )}
               </div>
-            </div>
-            <p className="text-xs text-slate-600">
-              {incompleteItemsCount > 0
-                ? 'Final total and requested advance will be computed once all incomplete items have quantity and rate.'
-                : effectiveCalcPreview
-                  ? `Requested Advance: ${formatMoney(effectiveCalcPreview.requested_advance_amount, currencyCode)} (separate from payments received)`
-                  : proposal.financial_preview.amount_in_words}
-            </p>
-            {incompleteItemsCount > 0 && (
-              <Alert variant="info">
-                {incompleteItemsCount} item(s) still require quantity or rate before saving a persisted draft.
-              </Alert>
+
+              {incompleteItemsCount === 0 && effectiveCalcPreview && Number(effectiveCalcPreview.requested_advance_amount) > 0 && (
+                <div className="flex items-center justify-between text-xs text-[#566982]">
+                  <span>After advance is paid</span>
+                  <span className="font-semibold text-[#00765F] tabular-nums">
+                    {formatMoney(
+                      (
+                        Number(effectiveCalcPreview.grand_total) -
+                        Number(effectiveCalcPreview.requested_advance_amount)
+                      ).toFixed(2),
+                      currencyCode,
+                    )}
+                  </span>
+                </div>
+              )}
+
+              {incompleteItemsCount > 0 && (
+                <Alert variant="info">
+                  {incompleteItemsCount} item(s) still require quantity or rate before saving a persisted draft.
+                </Alert>
+              )}
+              {incompleteItemsCount === 0 && unconfirmedItemsCount > 0 && (
+                <Alert variant="info">
+                  {unconfirmedItemsCount} item(s) still require confirmation before saving a persisted draft.
+                </Alert>
+              )}
+
+              <div className="space-y-2 pt-1">
+                <Button
+                  type="button"
+                  className="w-full"
+                  disabled={!canCreatePersistedDraft}
+                  onClick={() => void handleCreateDraft()}
+                >
+                  {saving ? 'Creating Draft...' : 'Review & Create Draft'}
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="w-full"
+                  onClick={() => navigate('/quotations')}
+                >
+                  Discard Proposal
+                </Button>
+              </div>
+            </Card>
+
+            {paymentTerms && (
+              <Card className="p-4 space-y-1">
+                <p className="text-xs font-semibold text-[#192943]">Payment terms</p>
+                <p className="text-xs text-[#566982]">{paymentTerms}</p>
+              </Card>
             )}
-            {incompleteItemsCount === 0 && unconfirmedItemsCount > 0 && (
-              <Alert variant="info">
-                {unconfirmedItemsCount} item(s) still require confirmation (scope ambiguity or ambiguous catalogue match) before saving a persisted draft.
-              </Alert>
-            )}
-            <div className="flex flex-wrap items-center justify-end gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => navigate('/quotations')}
-              >
-                Discard Proposal
-              </Button>
-              <Button
-                type="button"
-                disabled={!canCreatePersistedDraft}
-                onClick={() => void handleCreateDraft()}
-              >
-                {saving ? 'Creating Draft...' : 'Review & Create Draft'}
-              </Button>
-            </div>
-          </Card>
+          </div>
+          </div>
         </div>
       )}
     </div>
@@ -1361,7 +1644,7 @@ export function NLQuotationBuilderPage() {
           currencyCode={activeCompany?.currency_code ?? 'INR'}
         />
       ) : (
-        <Card className="p-6 text-sm text-slate-600">
+        <Card className="p-6 text-sm text-[#566982]">
           Select an active company to create a quotation with AI.
         </Card>
       )}

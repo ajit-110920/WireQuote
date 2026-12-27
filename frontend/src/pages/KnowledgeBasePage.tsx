@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+﻿import { useCallback, useEffect, useRef, useState } from 'react'
 import { DashboardLayout } from '@/components/layout/DashboardLayout'
 import { Alert } from '@/components/ui/Alert'
 import { Button } from '@/components/ui/Button'
@@ -30,8 +30,8 @@ import type {
 } from '@/types/historical'
 
 const STATUS_BADGE_MAP: Record<string, string> = {
-  queued: 'bg-slate-100 text-slate-700 border-slate-200',
-  pending: 'bg-slate-100 text-slate-700 border-slate-200',
+  queued: 'bg-slate-100 text-slate-700 border-[#DFE6EF]',
+  pending: 'bg-slate-100 text-slate-700 border-[#DFE6EF]',
   processing: 'bg-blue-50 text-blue-700 border-blue-200',
   completed: 'bg-emerald-50 text-emerald-700 border-emerald-200',
   approved: 'bg-emerald-50 text-emerald-700 border-emerald-200',
@@ -39,12 +39,12 @@ const STATUS_BADGE_MAP: Record<string, string> = {
   needs_correction: 'bg-amber-50 text-amber-800 border-amber-200',
   failed: 'bg-rose-50 text-rose-700 border-rose-200',
   rejected: 'bg-rose-50 text-rose-700 border-rose-200',
-  cancelled: 'bg-slate-100 text-slate-600 border-slate-300',
-  skipped: 'bg-slate-100 text-slate-600 border-slate-200',
+  cancelled: 'bg-slate-100 text-[#566982] border-slate-300',
+  skipped: 'bg-slate-100 text-[#566982] border-[#DFE6EF]',
 }
 
 function StatusBadge({ value }: { value: string }) {
-  const cls = STATUS_BADGE_MAP[value] ?? 'bg-slate-100 text-slate-700 border-slate-200'
+  const cls = STATUS_BADGE_MAP[value] ?? 'bg-slate-100 text-slate-700 border-[#DFE6EF]'
   return (
     <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium capitalize ${cls}`}>
       {value.replace('_', ' ')}
@@ -531,20 +531,20 @@ export function KnowledgeBasePage() {
       <div className="space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
-            <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+            <h1 className="text-2xl font-bold tracking-tight text-[#192943]">
               Historical Knowledge Base
             </h1>
-            <p className="text-sm text-slate-600 mt-0.5">
+            <p className="text-sm text-[#566982] mt-0.5">
               Upload, extract, review, and search past PDF/DOCX contractor quotations inside your isolated company workspace.
             </p>
           </div>
-          <div className="inline-flex rounded-lg border border-slate-200 bg-white p-1">
+          <div className="inline-flex rounded-lg border border-[#DFE6EF] bg-white p-1">
             <button
               type="button"
               onClick={() => setActiveTab('library')}
               className={`px-3 py-1.5 text-sm font-medium rounded-md cursor-pointer ${
                 activeTab === 'library'
-                  ? 'bg-slate-900 text-white'
+                  ? 'bg-[#225BDC] text-white'
                   : 'text-slate-700 hover:bg-slate-100'
               }`}
             >
@@ -555,7 +555,7 @@ export function KnowledgeBasePage() {
               onClick={() => setActiveTab('search')}
               className={`px-3 py-1.5 text-sm font-medium rounded-md cursor-pointer ${
                 activeTab === 'search'
-                  ? 'bg-slate-900 text-white'
+                  ? 'bg-[#225BDC] text-white'
                   : 'text-slate-700 hover:bg-slate-100'
               }`}
             >
@@ -573,10 +573,10 @@ export function KnowledgeBasePage() {
               <Card className="p-5 space-y-4">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div>
-                    <h2 className="text-base font-semibold text-slate-900">
+                    <h2 className="text-base font-semibold text-[#192943]">
                       Bulk Historical Quotation Upload (PDF / DOCX)
                     </h2>
-                    <p className="text-xs text-slate-600 mt-0.5">
+                    <p className="text-xs text-[#566982] mt-0.5">
                       Uploaded documents remain stored as historical reference files only and never alter live quotation ledgers.
                     </p>
                   </div>
@@ -597,13 +597,13 @@ export function KnowledgeBasePage() {
                   className={`rounded-xl border-2 border-dashed p-5 text-center transition-colors ${
                     dragActive
                       ? 'border-amber-500 bg-amber-50/60'
-                      : 'border-slate-300 bg-slate-50/70'
+                      : 'border-slate-300 bg-[#F5F7FB]/70'
                   }`}
                 >
                   <p className="text-sm font-medium text-slate-800">
                     Drag &amp; drop historical PDF or DOCX files here, or browse files
                   </p>
-                  <p className="text-xs text-slate-500 mt-1">
+                  <p className="text-xs text-[#566982] mt-1">
                     SHA-256 duplicates within your company are skipped automatically.
                   </p>
                   <input
@@ -628,7 +628,7 @@ export function KnowledgeBasePage() {
                       type="checkbox"
                       checked={externalAiAuthorized}
                       onChange={(e) => setExternalAiAuthorized(e.target.checked)}
-                      className="h-4 w-4 rounded border-slate-300 text-slate-900"
+                      className="h-4 w-4 rounded border-slate-300 text-[#192943]"
                     />
                     Authorize redacted external AI extraction &amp; semantic embeddings (PII scrubbed before sending)
                   </label>
@@ -692,7 +692,7 @@ export function KnowledgeBasePage() {
                       setProcFilter(e.target.value)
                       setPage(1)
                     }}
-                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-[#192943]"
                   >
                     <option value="">All statuses</option>
                     <option value="queued">Queued</option>
@@ -713,7 +713,7 @@ export function KnowledgeBasePage() {
                       setReviewFilter(e.target.value)
                       setPage(1)
                     }}
-                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-[#192943]"
                   >
                     <option value="">All reviews</option>
                     <option value="unreviewed">Unreviewed</option>
@@ -733,7 +733,7 @@ export function KnowledgeBasePage() {
                       setArchiveFilter(e.target.value as 'active' | 'archived' | 'all')
                       setPage(1)
                     }}
-                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-[#192943]"
                   >
                     <option value="active">Active</option>
                     <option value="archived">Archived</option>
@@ -743,17 +743,17 @@ export function KnowledgeBasePage() {
               </div>
 
               {loadingDocs ? (
-                <p role="status" className="text-sm text-slate-600 py-4">
+                <p role="status" className="text-sm text-[#566982] py-4">
                   Loading historical documents...
                 </p>
               ) : documents.length === 0 ? (
-                <div className="rounded-lg border border-slate-200 bg-slate-50 p-6 text-center text-sm text-slate-600">
+                <div className="rounded-lg border border-[#DFE6EF] bg-[#F5F7FB] p-6 text-center text-sm text-[#566982]">
                   No historical quotation documents match the current filters.
                 </div>
               ) : (
                 <div className="overflow-x-auto">
                   <table className="min-w-full divide-y divide-slate-200 text-sm">
-                    <thead className="bg-slate-50 text-left text-xs font-semibold text-slate-600">
+                    <thead className="bg-[#F5F7FB] text-left text-xs font-semibold text-[#566982]">
                       <tr>
                         <th className="px-3 py-2">Document</th>
                         <th className="px-3 py-2">Processing</th>
@@ -765,16 +765,16 @@ export function KnowledgeBasePage() {
                     </thead>
                     <tbody className="divide-y divide-slate-100 bg-white">
                       {documents.map((doc) => (
-                        <tr key={doc.id} className="hover:bg-slate-50/80">
+                        <tr key={doc.id} className="hover:bg-[#F5F7FB]/80">
                           <td className="px-3 py-2.5">
                             <button
                               type="button"
                               onClick={() => void openDocumentDetail(doc.id)}
-                              className="font-medium text-slate-900 hover:text-amber-700 text-left cursor-pointer"
+                              className="font-medium text-[#192943] hover:text-amber-700 text-left cursor-pointer"
                             >
                               {doc.title}
                             </button>
-                            <p className="text-xs text-slate-500">
+                            <p className="text-xs text-[#566982]">
                               {doc.file_extension.toUpperCase()} · {(doc.file_size_bytes / 1024).toFixed(1)} KB
                               {doc.document_date ? ` · ${doc.document_date}` : ''}
                             </p>
@@ -879,7 +879,7 @@ export function KnowledgeBasePage() {
                 </div>
               )}
 
-              <div className="flex items-center justify-between text-xs text-slate-600 pt-2">
+              <div className="flex items-center justify-between text-xs text-[#566982] pt-2">
                 <span>
                   Page {page} of {totalPages} ({totalDocs} total)
                 </span>
@@ -908,13 +908,13 @@ export function KnowledgeBasePage() {
 
             {selectedDocId && (
               <Card className="p-5 space-y-5">
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#DFE6EF] pb-3">
                   <div>
-                    <h2 className="text-lg font-semibold text-slate-900">
+                    <h2 className="text-lg font-semibold text-[#192943]">
                       {detail?.document.title ?? 'Extraction Review'}
                     </h2>
                     {detail && (
-                      <p className="text-xs text-slate-500">
+                      <p className="text-xs text-[#566982]">
                         Chunks indexed: {detail.chunk_count} · Review:{' '}
                         <strong>{detail.document.review_status}</strong> · Method:{' '}
                         {detail.extraction?.extraction_method ?? 'pending'}
@@ -949,18 +949,18 @@ export function KnowledgeBasePage() {
 
                 {detailError && <Alert variant="error">{detailError}</Alert>}
                 {loadingDetail && (
-                  <p role="status" className="text-sm text-slate-600">
+                  <p role="status" className="text-sm text-[#566982]">
                     Loading extraction details...
                   </p>
                 )}
 
                 {previewUrl && (
-                  <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-2">
+                  <div className="rounded-lg border border-[#DFE6EF] bg-[#F5F7FB] p-3 space-y-2">
                     {previewMime === 'application/pdf' ? (
                       <iframe
                         title="Original Historical Quotation Preview"
                         src={previewUrl}
-                        className="w-full h-96 rounded border border-slate-200 bg-white"
+                        className="w-full h-96 rounded border border-[#DFE6EF] bg-white"
                       />
                     ) : (
                       <div className="flex items-center justify-between text-sm text-slate-700">
@@ -1041,7 +1041,7 @@ export function KnowledgeBasePage() {
 
                     <div className="overflow-x-auto">
                       <table className="min-w-full divide-y divide-slate-200 text-xs">
-                        <thead className="bg-slate-50 text-left font-semibold text-slate-600">
+                        <thead className="bg-[#F5F7FB] text-left font-semibold text-[#566982]">
                           <tr>
                             <th className="px-2 py-2">Category</th>
                             <th className="px-2 py-2">Description</th>
@@ -1161,7 +1161,7 @@ export function KnowledgeBasePage() {
                                   className="w-24 rounded border border-slate-300 px-2 py-1"
                                 />
                               </td>
-                              <td className="px-2 py-1.5 text-slate-600">
+                              <td className="px-2 py-1.5 text-[#566982]">
                                 <span className="font-medium capitalize">
                                   {(it.is_edited ? 'human_corrected' : it.provenance).replace('_', ' ')}
                                 </span>
@@ -1305,7 +1305,7 @@ export function KnowledgeBasePage() {
 
             {searchResult && (
               <Card className="p-5 space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#566982]">
                   <span>
                     Found <strong>{searchResult.total}</strong> match(es)
                     {searchResult.exact_terms.length > 0 &&
@@ -1315,7 +1315,7 @@ export function KnowledgeBasePage() {
                 </div>
 
                 {searchResult.results.length === 0 ? (
-                  <p className="text-sm text-slate-600 py-4">
+                  <p className="text-sm text-[#566982] py-4">
                     No matching historical quotation records found.
                   </p>
                 ) : (
@@ -1323,11 +1323,11 @@ export function KnowledgeBasePage() {
                     {searchResult.results.map((hit) => (
                       <div
                         key={hit.chunk_id}
-                        className="rounded-lg border border-slate-200 p-3.5 space-y-2"
+                        className="rounded-lg border border-[#DFE6EF] p-3.5 space-y-2"
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="flex flex-wrap items-center gap-2">
-                            <span className="font-semibold text-sm text-slate-900">
+                            <span className="font-semibold text-sm text-[#192943]">
                               {hit.document_title}
                             </span>
                             <StatusBadge value={hit.review_status} />
@@ -1350,7 +1350,7 @@ export function KnowledgeBasePage() {
                           </Button>
                         </div>
                         <p className="text-sm text-slate-800">{hit.normalized_content}</p>
-                        <div className="flex flex-wrap items-center gap-3 text-xs text-slate-500">
+                        <div className="flex flex-wrap items-center gap-3 text-xs text-[#566982]">
                           <span>Locator: {hit.source_locator}</span>
                           <span>Date: {hit.document_date ?? 'Unknown'}</span>
                           <span>Currency: {hit.currency_code}</span>

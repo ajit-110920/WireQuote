@@ -12,13 +12,13 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 
 const VARIANT_CLASSES: Record<ButtonVariant, string> = {
   primary:
-    'bg-slate-900 text-white hover:bg-slate-800 focus-visible:ring-slate-900',
+    'bg-[#225BDC] text-white hover:bg-[#1B4BB8] focus-visible:ring-[#225BDC] shadow-xs',
   secondary:
-    'bg-amber-500 text-slate-950 hover:bg-amber-400 focus-visible:ring-amber-500',
+    'bg-[#EAF1FF] text-[#225BDC] hover:bg-[#DAE6FF] focus-visible:ring-[#225BDC]',
   outline:
-    'border border-slate-300 bg-white text-slate-800 hover:bg-slate-50 focus-visible:ring-slate-400',
+    'border border-[#CBD5E1] bg-white text-[#192943] hover:bg-[#F5F7FB] focus-visible:ring-[#225BDC]',
   ghost:
-    'bg-transparent text-slate-700 hover:bg-slate-100 focus-visible:ring-slate-400',
+    'bg-transparent text-[#566982] hover:bg-[#EAF1FF]/70 hover:text-[#192943] focus-visible:ring-[#225BDC]',
 }
 
 const SIZE_CLASSES: Record<ButtonSize, string> = {

@@ -262,40 +262,36 @@ describe('NLQuotationBuilderPage', () => {
     const createBtn = screen.getByRole('button', { name: 'Review & Create Draft' }) as HTMLButtonElement
     expect(createBtn.disabled).toBe(true)
 
-    // Edit item 1 name manually
+    // Redundant missing-rate/missing-quantity text boxes are removed from Clarifications Needed
+    expect(screen.queryByPlaceholderText('Enter value...')).toBeNull()
+    expect(screen.getByTestId('nl-missing-inline-banner')).toBeTruthy()
+
+    // Inline fields are highlighted as missing/invalid
+    const item2Qty = screen.getByLabelText('Proposal item 2 quantity') as HTMLInputElement
+    const item2Rate = screen.getByLabelText('Proposal item 2 rate') as HTMLInputElement
+    expect(item2Qty.getAttribute('aria-invalid')).toBe('true')
+    expect(item2Rate.getAttribute('aria-invalid')).toBe('true')
+
+    // Edit item 1 name manually and fill item 2 quantity & rate inline -> zero AI regeneration!
     const item1Name = screen.getByLabelText('Proposal item 1 name') as HTMLInputElement
     fireEvent.change(item1Name, { target: { value: 'Edited Cable Name' } })
+    fireEvent.change(item2Qty, { target: { value: '10' } })
+    fireEvent.change(item2Rate, { target: { value: '350.00' } })
 
-    // Answer clarification for item 2 quantity -> verify preserve_items carries manual edit
-    const updatedProposal = makeProposal({
-      items: [
-        { ...makeProposal().items[0], name: 'Edited Cable Name' },
-        {
-          ...makeProposal().items[1],
-          quantity: '10.000',
-          unit_price: '350.00',
-          rate_source: 'manual_entry',
-          missing_fields: [],
-          requires_confirmation: false,
-        },
-      ],
-      clarifications: [],
-      ready_to_create_draft: true,
-    })
-    mockGenerateQuotationFromNL.mockResolvedValueOnce(updatedProposal)
-
-    fireEvent.change(screen.getByPlaceholderText('Enter value...'), { target: { value: '10' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Apply' }))
-
+    // Entering missing values inline auto-resolves the missing banner without re-calling generateQuotationFromNL
     await waitFor(() => {
-      expect(mockGenerateQuotationFromNL).toHaveBeenCalledTimes(2)
+      expect(screen.queryByTestId('nl-missing-inline-banner')).toBeNull()
     })
+    expect(mockGenerateQuotationFromNL).toHaveBeenCalledTimes(1)
+    expect((screen.getByLabelText('Proposal item 1 name') as HTMLInputElement).value).toBe('Edited Cable Name')
+    expect(item2Qty.getAttribute('aria-invalid')).toBeNull()
+    expect(item2Rate.getAttribute('aria-invalid')).toBeNull()
 
-    const secondCallPayload = mockGenerateQuotationFromNL.mock.calls[1][2]
-    expect(secondCallPayload.preserve_items[0].name).toBe('Edited Cable Name')
-    expect(secondCallPayload.clarification_answers[0].answer_text).toBe('10')
+    // Still requires explicit confirmation on item 2 before draft save is unlocked
+    expect((screen.getByRole('button', { name: 'Review & Create Draft' }) as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }))
 
-    // Now all items complete -> create draft explicitly
+    // Now all items complete & confirmed -> create draft explicitly
     await waitFor(() => {
       expect((screen.getByRole('button', { name: 'Review & Create Draft' }) as HTMLButtonElement).disabled).toBe(false)
     })

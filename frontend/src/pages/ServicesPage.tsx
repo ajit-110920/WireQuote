@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react'
+﻿import { useEffect, useState, type FormEvent } from 'react'
 import { DashboardLayout } from '@/components/layout/DashboardLayout'
 import { ServiceDetailModal } from '@/components/services/ServiceDetailModal'
 import { ServiceFormModal } from '@/components/services/ServiceFormModal'
@@ -469,10 +469,10 @@ function ServicesWorkspace({
     <div className="space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight text-slate-900">
+          <h1 className="text-2xl font-semibold tracking-tight text-[#192943]">
             Labour & Services
           </h1>
-          <p className="mt-1 text-sm text-slate-600">
+          <p className="mt-1 text-sm text-[#566982]">
             Manage electrical installation tasks, labour rates, SAC codes, and
             GST for <span className="font-medium text-slate-800">{companyName}</span>.
           </p>
@@ -541,7 +541,7 @@ function ServicesWorkspace({
       )}
 
       {/* Workspace Tabs */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#DFE6EF] pb-3">
         <div className="flex items-center gap-2" role="tablist">
           <button
             type="button"
@@ -550,8 +550,8 @@ function ServicesWorkspace({
             onClick={() => setActiveTab('catalogue')}
             className={`rounded-lg px-3.5 py-2 text-sm font-medium cursor-pointer transition-colors ${
               activeTab === 'catalogue'
-                ? 'bg-slate-900 text-white'
-                : 'text-slate-600 hover:bg-slate-100'
+                ? 'bg-[#225BDC] text-white'
+                : 'text-[#566982] hover:bg-slate-100'
             }`}
           >
             Service Catalogue
@@ -563,8 +563,8 @@ function ServicesWorkspace({
             onClick={() => setActiveTab('metadata')}
             className={`rounded-lg px-3.5 py-2 text-sm font-medium cursor-pointer transition-colors ${
               activeTab === 'metadata'
-                ? 'bg-slate-900 text-white'
-                : 'text-slate-600 hover:bg-slate-100'
+                ? 'bg-[#225BDC] text-white'
+                : 'text-[#566982] hover:bg-slate-100'
             }`}
           >
             Categories & Units ({categories.length} / {units.length})
@@ -586,11 +586,11 @@ function ServicesWorkspace({
       {activeTab === 'catalogue' ? (
         <div className="space-y-4">
           {/* Search & Filters */}
-          <div className="grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:grid-cols-2 lg:grid-cols-5">
+          <div className="grid grid-cols-1 gap-3 rounded-xl border border-[#DFE6EF] bg-white p-4 shadow-sm sm:grid-cols-2 lg:grid-cols-5">
             <div className="lg:col-span-2">
               <label
                 htmlFor="service-search-input"
-                className="block text-xs font-medium text-slate-600 mb-1"
+                className="block text-xs font-medium text-[#566982] mb-1"
               >
                 Search services
               </label>
@@ -603,14 +603,14 @@ function ServicesWorkspace({
                   setPage(1)
                 }}
                 placeholder="Search by task name, code, SAC, or scope..."
-                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900"
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-[#192943] placeholder:text-slate-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900"
               />
             </div>
 
             <div>
               <label
                 htmlFor="service-category-filter"
-                className="block text-xs font-medium text-slate-600 mb-1"
+                className="block text-xs font-medium text-[#566982] mb-1"
               >
                 Filter by category
               </label>
@@ -621,7 +621,7 @@ function ServicesWorkspace({
                   setCategoryFilter(e.target.value)
                   setPage(1)
                 }}
-                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900"
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-[#192943] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900"
               >
                 <option value="">All categories</option>
                 {activeCategories.map((c) => (
@@ -635,7 +635,7 @@ function ServicesWorkspace({
             <div>
               <label
                 htmlFor="service-status-filter"
-                className="block text-xs font-medium text-slate-600 mb-1"
+                className="block text-xs font-medium text-[#566982] mb-1"
               >
                 Filter by status
               </label>
@@ -646,7 +646,7 @@ function ServicesWorkspace({
                   setStatusFilter(e.target.value as ServiceStatusFilter)
                   setPage(1)
                 }}
-                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900"
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-[#192943] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900"
               >
                 <option value="active">Active</option>
                 <option value="archived">Archived</option>
@@ -657,7 +657,7 @@ function ServicesWorkspace({
             <div>
               <label
                 htmlFor="service-sort-select"
-                className="block text-xs font-medium text-slate-600 mb-1"
+                className="block text-xs font-medium text-[#566982] mb-1"
               >
                 Sort by
               </label>
@@ -668,7 +668,7 @@ function ServicesWorkspace({
                   setSortOption(e.target.value as SortOption)
                   setPage(1)
                 }}
-                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900"
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-[#192943] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900"
               >
                 <option value="name:asc">Name (A-Z)</option>
                 <option value="name:desc">Name (Z-A)</option>
@@ -695,19 +695,19 @@ function ServicesWorkspace({
           )}
 
           {loading ? (
-            <div className="rounded-xl border border-slate-200 bg-white p-8 text-center">
-              <p role="status" className="text-sm text-slate-600">
+            <div className="rounded-xl border border-[#DFE6EF] bg-white p-8 text-center">
+              <p role="status" className="text-sm text-[#566982]">
                 Loading labour & services catalogue...
               </p>
             </div>
           ) : services.length === 0 ? (
-            <div className="rounded-xl border border-slate-200 bg-white p-10 text-center space-y-3">
-              <h2 className="text-base font-semibold text-slate-900">
+            <div className="rounded-xl border border-[#DFE6EF] bg-white p-10 text-center space-y-3">
+              <h2 className="text-base font-semibold text-[#192943]">
                 {hasActiveFilters
                   ? 'No services match your filters'
                   : 'No labour or service items recorded yet'}
               </h2>
-              <p className="text-sm text-slate-600 max-w-md mx-auto">
+              <p className="text-sm text-[#566982] max-w-md mx-auto">
                 {hasActiveFilters
                   ? 'Try adjusting search terms, category filter, or status filter.'
                   : 'Add electrical labour tasks and installation rates directly or import them from a prepared Excel workbook.'}
@@ -742,10 +742,10 @@ function ServicesWorkspace({
               </div>
             </div>
           ) : (
-            <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+            <div className="overflow-hidden rounded-xl border border-[#DFE6EF] bg-white shadow-sm">
               <div className="overflow-x-auto">
                 <table className="min-w-full divide-y divide-slate-200 text-sm">
-                  <thead className="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wider text-slate-600">
+                  <thead className="bg-[#F5F7FB] text-left text-xs font-semibold uppercase tracking-wider text-[#566982]">
                     <tr>
                       <th className="px-4 py-3">Service / Task</th>
                       <th className="px-4 py-3">Category</th>
@@ -758,16 +758,16 @@ function ServicesWorkspace({
                   </thead>
                   <tbody className="divide-y divide-slate-200 bg-white">
                     {services.map((srv) => (
-                      <tr key={srv.id} className="hover:bg-slate-50/75">
+                      <tr key={srv.id} className="hover:bg-[#F5F7FB]/75">
                         <td className="px-4 py-3">
                           <button
                             type="button"
                             onClick={() => setDetailService(srv)}
-                            className="font-medium text-slate-900 hover:underline text-left cursor-pointer"
+                            className="font-medium text-[#192943] hover:underline text-left cursor-pointer"
                           >
                             {srv.name}
                           </button>
-                          <div className="mt-0.5 flex flex-wrap gap-2 text-xs text-slate-500">
+                          <div className="mt-0.5 flex flex-wrap gap-2 text-xs text-[#566982]">
                             {srv.service_code && (
                               <span className="font-mono">{srv.service_code}</span>
                             )}
@@ -785,10 +785,10 @@ function ServicesWorkspace({
                               : '—'}
                           </td>
                         )}
-                        <td className="px-4 py-3 font-medium text-slate-900">
+                        <td className="px-4 py-3 font-medium text-[#192943]">
                           {currencyCode} {srv.selling_price}
                           {srv.unit_symbol && (
-                            <span className="text-xs font-normal text-slate-500">
+                            <span className="text-xs font-normal text-[#566982]">
                               {' '}
                               / {srv.unit_symbol}
                             </span>
@@ -838,7 +838,7 @@ function ServicesWorkspace({
               </div>
 
               {/* Pagination */}
-              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-4 py-3 text-xs text-slate-600">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#DFE6EF] px-4 py-3 text-xs text-[#566982]">
                 <span>
                   Showing {(page - 1) * PAGE_SIZE + 1}-
                   {Math.min(page * PAGE_SIZE, total)} of {total} services
@@ -871,12 +871,12 @@ function ServicesWorkspace({
       ) : (
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
           {/* Service Categories Panel */}
-          <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm space-y-4">
+          <div className="rounded-xl border border-[#DFE6EF] bg-white p-5 shadow-sm space-y-4">
             <div>
-              <h2 className="text-base font-semibold text-slate-900">
+              <h2 className="text-base font-semibold text-[#192943]">
                 Service Categories
               </h2>
-              <p className="text-xs text-slate-500">
+              <p className="text-xs text-[#566982]">
                 Company-specific labour and electrical service groupings.
               </p>
             </div>
@@ -911,7 +911,7 @@ function ServicesWorkspace({
 
             <ul className="divide-y divide-slate-200 text-sm">
               {categories.length === 0 ? (
-                <li className="py-4 text-xs text-slate-500">
+                <li className="py-4 text-xs text-[#566982]">
                   No service categories yet.
                 </li>
               ) : (
@@ -946,7 +946,7 @@ function ServicesWorkspace({
                     ) : (
                       <>
                         <div>
-                          <span className="font-medium text-slate-900">
+                          <span className="font-medium text-[#192943]">
                             {cat.name}
                           </span>
                           {!cat.is_active && (
@@ -1008,12 +1008,12 @@ function ServicesWorkspace({
           </div>
 
           {/* Shared Measurement Units Panel */}
-          <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm space-y-4">
+          <div className="rounded-xl border border-[#DFE6EF] bg-white p-5 shadow-sm space-y-4">
             <div>
-              <h2 className="text-base font-semibold text-slate-900">
+              <h2 className="text-base font-semibold text-[#192943]">
                 Shared Measurement Units
               </h2>
-              <p className="text-xs text-slate-500">
+              <p className="text-xs text-[#566982]">
                 Units such as Point (pt), Hour (hr), Day (day), Meter (m), and
                 Job (job) are shared across materials and services.
               </p>
@@ -1050,7 +1050,7 @@ function ServicesWorkspace({
 
             <ul className="divide-y divide-slate-200 text-sm">
               {units.length === 0 ? (
-                <li className="py-4 text-xs text-slate-500">
+                <li className="py-4 text-xs text-[#566982]">
                   No measurement units yet.
                 </li>
               ) : (
@@ -1092,10 +1092,10 @@ function ServicesWorkspace({
                     ) : (
                       <>
                         <div>
-                          <span className="font-medium text-slate-900">
+                          <span className="font-medium text-[#192943]">
                             {unit.name}
                           </span>{' '}
-                          <span className="font-mono text-xs text-slate-500">
+                          <span className="font-mono text-xs text-[#566982]">
                             ({unit.symbol})
                           </span>
                           {!unit.is_active && (

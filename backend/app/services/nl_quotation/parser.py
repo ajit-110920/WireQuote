@@ -237,6 +237,12 @@ def _parse_qty_unit_and_clean_desc(raw_line: str) -> tuple[Decimal | None, str |
             preserve_noun = False
             if raw_u:
                 raw_u_clean = raw_u.lower().rstrip("s.")
+                # Do not treat "12 light point wiring labour" as unit="Nos" ("light");
+                # let the countable-prefix fallback preserve "light point wiring labour".
+                if raw_u_clean in {"light", "fixture"} and re.match(
+                    r"(?i)^points?\b", protected[m.end() :].lstrip()
+                ):
+                    continue
                 if raw_u_clean in {"light", "fixture"}:
                     unit = "Nos"
                     preserve_noun = True
@@ -246,13 +252,13 @@ def _parse_qty_unit_and_clean_desc(raw_line: str) -> tuple[Decimal | None, str |
                     unit = "Nos"
                 else:
                     unit = normalize_unit(raw_u)
-            # Remove the matched quantity+unit phrase from description, preserving product nouns like "lights"
+            # Remove the matched quantity+unit phrase from description, preserving product nouns in place
             span_start, span_end = m.span()
             before = protected[:span_start].strip(" ,:-")
             rest = protected[span_end:].strip(" ,:-")
             rest = re.sub(r"^of\s+", "", rest, flags=re.I)
             if preserve_noun and raw_u:
-                cleaned = " ".join(p for p in (before, rest, raw_u.strip()) if p).strip()
+                cleaned = " ".join(p for p in (before, raw_u.strip(), rest) if p).strip()
             else:
                 cleaned = " ".join(p for p in (before, rest) if p).strip()
             break
@@ -368,11 +374,27 @@ def parse_nl_requirement_deterministically(raw_text: str) -> ParsedNLProposalDra
     )
 
     gst_clause_re = re.compile(
-        r"(?i)^(?:\d{1,2}(?:\.\d{1,2})?\s*%\s*)?(?:gst\s*(?:extra|inclusive|exclusive|excluded|included)?|inclusive\s+of\s+gst|exclusive\s+of\s+gst|igst(?:\s+only)?|cgst\s*(?:\+|and|/)\s*sgst)$"
+        r"(?i)^(?:(?:apply|add|with|plus|\+)\s+)?"
+        r"(?:"
+        r"(?:\d{1,2}(?:\.\d{1,2})?\s*%\s*)?(?:gst|tax)(?:\s*@\s*\d{1,2}(?:\.\d{1,2})?\s*%|\s+\d{1,2}(?:\.\d{1,2})?\s*%)?\s*(?:extra|inclusive|exclusive|excluded|included|applicable|only|alag|sahit)?"
+        r"|inclusive\s+of\s+(?:all\s+)?(?:gst|tax(?:es)?)"
+        r"|exclusive\s+of\s+(?:all\s+)?(?:gst|tax(?:es)?)"
+        r"|igst(?:\s+only)?"
+        r"|cgst\s*(?:\+|and|/)\s*sgst(?:\s+only)?"
+        r")$"
+    )
+    leading_commercial_verb_re = re.compile(
+        r"(?i)^(?:apply|add|give|offer|set|include|keep|allow|charge|with|quotation|quote|terms?\s*[:\-]?)\s+"
+    )
+    trailing_commercial_noun_re = re.compile(
+        r"(?i)\s+(?:payment|payable|upfront|down\s*payment|extra|only|applicable|excluded|included|on\s+(?:total|subtotal|bill)|required)$"
+    )
+    validity_clause_re = re.compile(
+        r"(?i)^(?:(?:quotation|quote)\s+)?valid(?:ity)?\s*(?:for|period|till|:|-)?\s*\d{1,3}\s*days?$"
     )
 
     def _is_pure_commercial_clause(text: str) -> bool:
-        t = text.strip().rstrip(".")
+        t = text.strip().rstrip(".!").strip()
         if not t:
             return True
         if (
@@ -381,7 +403,21 @@ def parse_nl_requirement_deterministically(raw_text: str) -> ParsedNLProposalDra
             or _DISCOUNT_PCT_RE.fullmatch(t)
             or _DISCOUNT_AMT_RE.fullmatch(t)
             or _VALIDITY_RE.fullmatch(t)
+            or validity_clause_re.fullmatch(t)
             or gst_clause_re.fullmatch(t)
+        ):
+            return True
+        # Strip optional leading verb / trailing commercial noun and re-test
+        stripped = leading_commercial_verb_re.sub("", t).strip()
+        stripped = trailing_commercial_noun_re.sub("", stripped).strip()
+        if stripped and stripped != t and (
+            _ADVANCE_PCT_RE.fullmatch(stripped)
+            or _ADVANCE_AMT_RE.fullmatch(stripped)
+            or _DISCOUNT_PCT_RE.fullmatch(stripped)
+            or _DISCOUNT_AMT_RE.fullmatch(stripped)
+            or _VALIDITY_RE.fullmatch(stripped)
+            or validity_clause_re.fullmatch(stripped)
+            or gst_clause_re.fullmatch(stripped)
         ):
             return True
         parts = [p.strip() for p in t.split(",") if p.strip()]
@@ -409,7 +445,7 @@ def parse_nl_requirement_deterministically(raw_text: str) -> ParsedNLProposalDra
         # Also allow semicolon/newline separated items on compact single-line inputs when safe
         sub_clauses = [c.strip() for c in re.split(r"\s*;\s*", line) if c.strip()]
         for clause in sub_clauses:
-            if commercial_line_re.match(clause):
+            if commercial_line_re.match(clause) or _is_pure_commercial_clause(clause):
                 continue
             # Extract explicit rate & explicit GST if stated inline
             exp_rate: Decimal | None = None
