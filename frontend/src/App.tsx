@@ -71,10 +71,15 @@ export function AppRoutes() {
     <Suspense
       fallback={
         <div
-          className="min-h-screen flex items-center justify-center bg-slate-50 text-sm text-slate-600"
+          className="min-h-screen flex flex-col items-center justify-center gap-3 bg-[#F5F7FB] text-sm text-[#566982]"
           role="status"
+          aria-live="polite"
         >
-          Loading workspace...
+          <span
+            aria-hidden="true"
+            className="h-6 w-6 animate-spin rounded-full border-2 border-[#225BDC] border-t-transparent"
+          />
+          <span>Loading workspace...</span>
         </div>
       }
     >

@@ -991,3 +991,56 @@
   - Playwright `milestone-3-5-documents.mocked.spec.ts`: **`1 passed (53.2s)`**.
   - Backend `test_residential_six_item_regression.py`: **`3 passed in 10.85s`**.
   - Manual user verification of redesigned **Document Templates** page: **Visually approved**.
+
+---
+
+## Pre-Phase 5 Skydive Stabilization Checkpoint
+
+**Status:** Completed (Local Git Checkpoint, `AI_ENABLED=false`, historical worker stopped)
+**Date:** 2026-12-31
+
+### All 16 Findings & Implemented Fixes
+
+| ID | Finding | Status | Key File(s) |
+|---|---|---|---|
+| **WQ-01** | Unsaved quotation loss on SPA nav/reload | Fixed | `frontend/src/lib/dirtyNavGuard.ts`, `DashboardLayout.tsx`, `QuotationEditorPage.tsx`, `NLQuotationBuilderPage.tsx` |
+| **WQ-02** | Stale totals on invalid qty/discount/advance | Fixed | `NLQuotationBuilderPage.tsx`, `QuotationEditorPage.tsx` |
+| **WQ-03** | Stale saved-version notification after template assign | Fixed | `QuotationDocumentPreviewModal.tsx`, `QuotationEditorPage.tsx` |
+| **WQ-04** | Offscreen validation/conflict errors on mobile | Fixed | `frontend/src/lib/formFocus.ts`, `CustomerFormModal.tsx`, `MaterialFormModal.tsx`, `ServiceFormModal.tsx` |
+| **WQ-05** | Stale field validation after correcting input | Fixed | `CustomerFormModal.tsx`, `MaterialFormModal.tsx`, `ServiceFormModal.tsx` |
+| **WQ-06** | Ambiguous customer clarification chip resolution | Fixed | `NLQuotationBuilderPage.tsx` |
+| **WQ-07** | Manual selling rate loss on same-prompt regeneration | Fixed | `NLQuotationBuilderPage.tsx`, `frontend/src/lib/lineEditorGuard.ts` |
+| **WQ-08** | Close button & download enabled while preview loading | Fixed | `QuotationDocumentPreviewModal.tsx` |
+| **WQ-09** | False assistant empty state while linked draft loads | Fixed | `AssistantPage.tsx` |
+| **WQ-10** | Silent `'Nos'`/`'Job'` unit default for unitless items | Fixed | `QuotationEditorPage.tsx` |
+| **WQ-S01** | GST rounding order (`12.34` incl. `18%`, `10%` discount) | Verified (Net-First Preserved) | `backend/tests/test_gst_net_first_rounding_policy.py`, `backend/tests/test_document_discount_allocation_and_gst_export.py` |
+| **WQ-U01** | Duplicate customer identification | Fixed | `CustomerPicker.tsx`, `CustomersPage.tsx` |
+| **WQ-U02** | Route suspense loading state polish | Fixed | `frontend/src/App.tsx` |
+| **WQ-U03** | Accidental zero-priced service warning | Fixed | `QuotationEditorPage.tsx` |
+| **WQ-U04** | Blank vs `<= 0` quantity feedback distinction | Fixed | `NLQuotationBuilderPage.tsx` |
+| **WQ-U05** | Printed quote-level discount allocation explanation | Fixed (PDF, DOCX & Preview) | `quotation_document_data.py`, `quotation_pdf.py`, `quotation_docx.py`, `QuotationDocumentPreviewModal.tsx` |
+
+### GST Rounding Policy Decision (`WQ-S01`)
+
+- Preserved the existing **net-first** GST calculation policy (`strip GST → round net → discount net → recompute GST`).
+- Verified `12.34` inclusive of `18%` GST with `10%` quotation-level discount reconciles to `10.46 − 1.05 = 9.41`, tax `1.69` (`CGST 0.85 + SGST 0.84`), grand total `11.10` across backend calculator, PDF (`pypdf`), and DOCX (`python-docx`).
+
+### Verification Results
+
+- **Backend `pytest` (offline):** `178 passed, 1 skipped, 25 deselected` (`79.75s`)
+  - Includes `test_gst_net_first_rounding_policy.py` (4 passed) and `test_document_discount_allocation_and_gst_export.py` (2 passed).
+- **Frontend `oxlint`:** `0 warnings, 0 errors` (`840ms`, 134 files)
+- **Frontend `vitest`:** `21/21 files, 64/64 tests passed` (`20.05s`)
+  - Includes `src/lib/skydiveRegression.test.ts` (`WQ-01`, `WQ-07` — 2 passed).
+- **Frontend Production Build (`tsc -b && vite build`):** Passed (`2.21s`)
+- **Playwright `chromium-mocked` (full suite):** `22/22 passed` (`4.6m`), including `milestone-3-1-customers.mocked.spec.ts` (diagnosed prior timeouts as `test.setTimeout(60_000)` contention with background daemons; actual browser span `13.19s`, `auth/me` `48.0–137.3 ms`, zero console errors).
+
+### Offline Performance Measurements & Remaining Live Requirements
+
+- **Offline / Mocked Measurements:**
+  - Quotation calculation (25 lines): `1.24 ms` cold / `1.13 ms` warm
+  - PDF rendering (ReportLab): `186.99 ms` cold / `86.86 ms` warm (`76,806 bytes`)
+  - DOCX rendering (python-docx): `162.90 ms` cold / `144.63 ms` warm (`39,223 bytes`)
+  - Mocked auth/company round-trips: `POST /auth/v1/token` `97.0 ms`, `GET /api/v1/auth/me` `48.0–137.3 ms`, `GET /api/v1/companies/current` `27.7–126.8 ms`
+- **Remaining Live Performance Verification Requirements:**
+  - Re-measure cold and warm timings against live Supabase across dashboard, navigation transitions, customer/catalogue loading, quotation creation/save/reopen, recalculation, document preview, PDF/DOCX download, and assistant context loading (including evaluating whether the duplicate `GET /api/v1/companies/current` call on reload can be deduplicated safely without weakening tenant freshness).

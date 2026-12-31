@@ -1,4 +1,4 @@
-﻿import {
+import {
   useEffect,
   useMemo,
   useRef,
@@ -94,7 +94,12 @@ function AssistantWorkspace({
   const [messages, setMessages] = useState<AssistantMessageResponse[]>([])
   const [pendingProposal, setPendingProposal] = useState<AssistantProposalResponse | null>(null)
   const [suggestedPrompts, setSuggestedPrompts] = useState<string[]>([])
-  const [quotationPreview, setQuotationPreview] = useState<QuotationDetailResponse | null>(null)
+  const [quotationPreviewState, setQuotationPreviewState] = useState<{
+    key: string
+    detail: QuotationDetailResponse | null
+    errorKind: 'not_found' | 'forbidden' | 'error' | null
+    errorMessage: string | null
+  } | null>(null)
   const [language, setLanguage] = useState<PreferredLanguage>('auto')
   const [draft, setDraft] = useState('')
   const [loadingList, setLoadingList] = useState(true)
@@ -155,12 +160,55 @@ function AssistantWorkspace({
     return () => controller.abort()
   }, [accessToken, companyId, effectiveQuotationId])
 
+  const activeQuoteLoadKey = effectiveQuotationId ? `${companyId}:${effectiveQuotationId}` : ''
+  const matchesActiveQuoteKey =
+    Boolean(activeQuoteLoadKey) && quotationPreviewState?.key === activeQuoteLoadKey
+  const quoteLoading = Boolean(activeQuoteLoadKey) && !matchesActiveQuoteKey
+  const quotationPreview = matchesActiveQuoteKey ? (quotationPreviewState?.detail ?? null) : null
+  const quoteLoadError = matchesActiveQuoteKey ? (quotationPreviewState?.errorKind ?? null) : null
+  const quoteLoadMessage = matchesActiveQuoteKey ? (quotationPreviewState?.errorMessage ?? null) : null
+
   useEffect(() => {
     if (!effectiveQuotationId) return
     const controller = new AbortController()
+    const targetKey = `${companyId}:${effectiveQuotationId}`
     void fetchQuotationDetail(accessToken, companyId, effectiveQuotationId, controller.signal)
-      .then((q) => setQuotationPreview(q))
-      .catch(() => setQuotationPreview(null))
+      .then((q) => {
+        if (controller.signal.aborted) return
+        setQuotationPreviewState({
+          key: targetKey,
+          detail: q,
+          errorKind: null,
+          errorMessage: null,
+        })
+      })
+      .catch((err: unknown) => {
+        if (controller.signal.aborted) return
+        if (err instanceof DOMException && err.name === 'AbortError') return
+        if (err instanceof ApiError && err.status === 404) {
+          setQuotationPreviewState({
+            key: targetKey,
+            detail: null,
+            errorKind: 'not_found',
+            errorMessage: 'Linked quotation could not be found in this company.',
+          })
+        } else if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+          setQuotationPreviewState({
+            key: targetKey,
+            detail: null,
+            errorKind: 'forbidden',
+            errorMessage: 'You do not have permission to view this linked quotation.',
+          })
+        } else {
+          setQuotationPreviewState({
+            key: targetKey,
+            detail: null,
+            errorKind: 'error',
+            errorMessage:
+              err instanceof ApiError ? err.message : 'Unable to load linked quotation details.',
+          })
+        }
+      })
     return () => controller.abort()
   }, [accessToken, companyId, effectiveQuotationId])
 
@@ -324,8 +372,16 @@ function AssistantWorkspace({
           : null,
       )
       if (res.saved_to_database && effectiveQuotationId) {
+        const targetKey = `${companyId}:${effectiveQuotationId}`
         void fetchQuotationDetail(accessToken, companyId, effectiveQuotationId)
-          .then((q) => setQuotationPreview(q))
+          .then((q) =>
+            setQuotationPreviewState({
+              key: targetKey,
+              detail: q,
+              errorKind: null,
+              errorMessage: null,
+            }),
+          )
           .catch(() => {})
       }
       setNotice(
@@ -630,7 +686,23 @@ function AssistantWorkspace({
         <h2 className="text-xs font-semibold uppercase tracking-wide text-[#566982]">
           Active Quotation Context
         </h2>
-        {quotationPreview ? (
+        {quoteLoading ? (
+          <div role="status" className="text-xs text-[#566982] flex items-center gap-2">
+            <span className="inline-block h-3.5 w-3.5 rounded-full border-2 border-[#225BDC] border-t-transparent animate-spin" />
+            <span>Loading linked quotation context...</span>
+          </div>
+        ) : quoteLoadError ? (
+          <div role="alert" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 space-y-1">
+            <p className="font-semibold">
+              {quoteLoadError === 'not_found'
+                ? 'Linked quotation not found'
+                : quoteLoadError === 'forbidden'
+                  ? 'Linked quotation inaccessible'
+                  : 'Unable to load linked quotation'}
+            </p>
+            <p>{quoteLoadMessage}</p>
+          </div>
+        ) : quotationPreview ? (
           <div className="space-y-3 text-xs">
             <div className="rounded-lg border border-[#DFE6EF] bg-[#F5F7FB] p-3 space-y-1">
               <p className="font-semibold text-[#192943]">

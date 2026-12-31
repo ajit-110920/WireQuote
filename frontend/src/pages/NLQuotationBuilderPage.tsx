@@ -23,6 +23,8 @@ import {
   clearPendingDraftRequestId,
   getOrCreatePendingDraftRequestId,
 } from '@/lib/idempotency'
+import { registerDirtyGuard } from '@/lib/dirtyNavGuard'
+import { createResponseGuard } from '@/lib/lineEditorGuard'
 import type { CustomerResponse } from '@/types/customer'
 import type {
   NLClarificationAnswer,
@@ -173,6 +175,10 @@ function NLQuotationWorkspace({
   const [suggestingRates, setSuggestingRates] = useState(false)
   const [showBulkRateConfirm, setShowBulkRateConfirm] = useState(false)
   const [showMoreTerms, setShowMoreTerms] = useState(false)
+  const [calcStale, setCalcStale] = useState(false)
+  const lastGeneratedPromptRef = useRef<string>('')
+  const responseGuardRef = useRef(createResponseGuard())
+  const scopeKey = `${userId}:${companyId}`
 
   const [generating, setGenerating] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -242,9 +248,18 @@ function NLQuotationWorkspace({
       setError('Please describe your electrical quotation requirements first.')
       return
     }
+    // WQ-07: Regenerating the exact same prompt preserves manual rates, qty, customer & terms
+    const isSamePromptRegen =
+      Boolean(proposal) &&
+      trimmed === lastGeneratedPromptRef.current &&
+      !opts?.preserve
+    const effectivePreserve = isSamePromptRegen ? buildPreservedItems() : (opts?.preserve ?? [])
+    const effectivePreserveUserEdits = isSamePromptRegen ? true : Boolean(opts?.preserveUserEdits)
+
     abortRef.current?.abort()
     const controller = new AbortController()
     abortRef.current = controller
+    const commitGuard = responseGuardRef.current.begin('generate', scopeKey)
     setGenerating(true)
     setError(null)
     setNotice(null)
@@ -258,16 +273,20 @@ function NLQuotationWorkspace({
           use_ai: useAi,
           use_semantic_matching: useSemantic,
           include_historical_context: includeHistory,
-          preserve_items: opts?.preserve ?? [],
+          preserve_items: effectivePreserve,
           clarification_answers: opts?.answers ?? [],
         },
         controller.signal,
       )
       if (controller.signal.aborted || res.company_id !== companyId) return
-      applyProposalState(res, Boolean(opts?.preserveUserEdits))
-      setNotice(
-        `Generated temporary working proposal via ${res.extraction_mode === 'ai_structured' ? 'AI structured extraction' : 'deterministic parser'} (${res.items.length} item(s), ${res.latency_ms} ms). No quotation draft or number has been created yet.`,
-      )
+      const applied = commitGuard(`${userId}:${companyId}`, () => {
+        lastGeneratedPromptRef.current = trimmed
+        applyProposalState(res, effectivePreserveUserEdits)
+        setNotice(
+          `Generated temporary working proposal via ${res.extraction_mode === 'ai_structured' ? 'AI structured extraction' : 'deterministic parser'} (${res.items.length} item(s), ${res.latency_ms} ms).${isSamePromptRegen ? ' Manual edits, rates, customer, and terms were preserved.' : ' No quotation draft or number has been created yet.'}`,
+        )
+      })
+      if (!applied) return
     } catch (err: unknown) {
       if (controller.signal.aborted) {
         setNotice('Generation cancelled.')
@@ -385,6 +404,17 @@ function NLQuotationWorkspace({
         return next
       })
       setNotice('Updated quantity directly on the line item without regenerating the proposal.')
+      return
+    }
+
+    // WQ-06: Customer clarification chip immediately syncs the authoritative dropdown
+    if (q.category === 'ambiguous_customer' && selectedOptionId) {
+      const matchedCust = customers.find((c) => c.id === selectedOptionId) ?? null
+      setSelectedCustomerId(selectedOptionId)
+      if (matchedCust?.state && !placeOfSupply) {
+        setPlaceOfSupply(matchedCust.state)
+      }
+      setNotice(`Selected customer: ${matchedCust?.name ?? cleaned}.`)
       return
     }
 
@@ -620,21 +650,49 @@ function NLQuotationWorkspace({
     [items],
   )
 
+  const hasTermValidationError =
+    (quoteDiscountType === 'percentage' && Number(quoteDiscountValue) > 100) ||
+    Number(quoteDiscountValue) < 0 ||
+    (requestedAdvanceType === 'percentage' && Number(requestedAdvanceValue) > 100) ||
+    Number(requestedAdvanceValue) < 0
+
+  const isProposalDirty = Boolean(proposal && items.length > 0) || promptText.trim().length > 0
+
   useEffect(() => {
+    const guard = responseGuardRef.current
+    registerDirtyGuard(() => isProposalDirty && !saving)
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (isProposalDirty && !saving) {
+        e.preventDefault()
+      }
+    }
+    window.addEventListener('beforeunload', onBeforeUnload)
     return () => {
+      window.removeEventListener('beforeunload', onBeforeUnload)
+      registerDirtyGuard(null)
+      guard.invalidate()
       abortRef.current?.abort()
     }
-  }, [])
+  }, [isProposalDirty, saving])
 
+  const incompleteItemsCountRaw = items.length - validDraftItems.length
   const effectiveCalcPreview =
-    proposal && validDraftItems.length > 0 ? calcPreview : null
+    proposal &&
+    validDraftItems.length > 0 &&
+    !hasTermValidationError &&
+    !calcStale &&
+    incompleteItemsCountRaw === 0
+      ? calcPreview
+      : null
 
   useEffect(() => {
-    if (!proposal || validDraftItems.length === 0) {
+    if (!proposal || validDraftItems.length === 0 || hasTermValidationError) {
       return
     }
     const controller = new AbortController()
+    const commitCalc = responseGuardRef.current.begin('calc', scopeKey)
     const timer = window.setTimeout(() => {
+      setCalcStale(true)
       calculateQuotationPreview(
         accessToken,
         companyId,
@@ -651,7 +709,11 @@ function NLQuotationWorkspace({
         controller.signal,
       )
         .then((res) => {
-          if (!controller.signal.aborted) setCalcPreview(res)
+          if (controller.signal.aborted) return
+          commitCalc(`${userId}:${companyId}`, () => {
+            setCalcPreview(res)
+            setCalcStale(false)
+          })
         })
         .catch(() => {
           // Non-blocking preview calculation
@@ -672,10 +734,13 @@ function NLQuotationWorkspace({
     requestedAdvanceType,
     requestedAdvanceValue,
     taxMode,
+    userId,
+    scopeKey,
+    hasTermValidationError,
     validDraftItems,
   ])
 
-  const incompleteItemsCount = items.length - validDraftItems.length
+  const incompleteItemsCount = incompleteItemsCountRaw
   const unconfirmedItemsCount = items.filter((it) => it.requires_confirmation).length
   const canCreatePersistedDraft =
     canEdit &&
@@ -683,6 +748,7 @@ function NLQuotationWorkspace({
     items.length > 0 &&
     incompleteItemsCount === 0 &&
     unconfirmedItemsCount === 0 &&
+    !hasTermValidationError &&
     !saving
 
   const handleCreateDraft = async () => {
@@ -1034,7 +1100,10 @@ function NLQuotationWorkspace({
                 return raw === '' || !Number.isFinite(Number(raw)) || Number(raw) <= 0
               })
             const nonInlineClarifications = proposal.clarifications.filter(
-              (q) => q.category !== 'missing_rate' && q.category !== 'missing_quantity',
+              (q) =>
+                q.category !== 'missing_rate' &&
+                q.category !== 'missing_quantity' &&
+                !(q.category === 'ambiguous_customer' && Boolean(selectedCustomerId)),
             )
             if (
               nonInlineClarifications.length === 0 &&
@@ -1322,9 +1391,11 @@ function NLQuotationWorkspace({
                       <div>
                         <label className="block text-[11px] text-[#566982] mb-0.5">
                           Qty{' '}
-                          {(!it.quantity || !Number.isFinite(Number(it.quantity)) || Number(it.quantity) <= 0) && (
-                            <span className="text-[#8C5508] font-semibold">· Missing</span>
-                          )}
+                          {!it.quantity || it.quantity.trim() === '' ? (
+                            <span className="text-[#8C5508] font-semibold">· Enter a quantity</span>
+                          ) : !Number.isFinite(Number(it.quantity)) || Number(it.quantity) <= 0 ? (
+                            <span className="text-red-700 font-semibold">· Greater than 0</span>
+                          ) : null}
                         </label>
                         <input
                           type="number"

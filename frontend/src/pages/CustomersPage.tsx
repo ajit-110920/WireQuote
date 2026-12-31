@@ -1,4 +1,4 @@
-﻿import { useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { CustomerDetailModal } from '@/components/customers/CustomerDetailModal'
 import { CustomerFormModal } from '@/components/customers/CustomerFormModal'
 import { DashboardLayout } from '@/components/layout/DashboardLayout'
@@ -454,7 +454,12 @@ function CustomersWorkspace({
           </div>
 
           <ul className="divide-y divide-slate-200">
-            {customers.map((customer) => (
+            {customers.map((customer) => {
+              const dupKey = customer.name.trim().toLowerCase()
+              const isDuplicateName =
+                customers.filter((c) => c.name.trim().toLowerCase() === dupKey)
+                  .length > 1
+              return (
               <li
                 key={customer.id}
                 className="grid grid-cols-1 gap-3 px-5 py-4 transition-colors hover:bg-[#F5F7FB]/70 md:grid-cols-12 md:items-center md:gap-4"
@@ -471,6 +476,14 @@ function CustomersWorkspace({
                     <span className="inline-flex items-center rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium capitalize text-slate-700">
                       {customer.customer_type}
                     </span>
+                    {isDuplicateName && (
+                      <span
+                        title={`Duplicate display name — reference ID ${customer.id}`}
+                        className="inline-flex items-center rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 font-mono text-[10px] font-medium text-amber-800"
+                      >
+                        #{customer.id.slice(0, 6)}
+                      </span>
+                    )}
                   </div>
                   {customer.business_name ? (
                     <p className="mt-0.5 text-xs text-[#566982]">
@@ -523,7 +536,8 @@ function CustomersWorkspace({
                   ) : null}
                 </div>
               </li>
-            ))}
+              )
+            })}
           </ul>
 
           <div className="flex flex-col gap-3 border-t border-[#DFE6EF] bg-[#F5F7FB] px-5 py-3 text-xs text-[#566982] sm:flex-row sm:items-center sm:justify-between">

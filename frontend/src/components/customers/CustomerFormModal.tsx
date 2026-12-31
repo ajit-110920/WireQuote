@@ -1,4 +1,5 @@
 import { useRef, useState, type FormEvent } from 'react'
+import { focusFirstFormError } from '@/lib/formFocus'
 import { Alert } from '@/components/ui/Alert'
 import { Button } from '@/components/ui/Button'
 import { Input } from '@/components/ui/Input'
@@ -57,6 +58,7 @@ export function CustomerFormModal({
   const [formError, setFormError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const submittingRef = useRef(false)
+  const formRef = useRef<HTMLFormElement | null>(null)
 
   const validate = (): boolean => {
     let valid = true
@@ -94,6 +96,7 @@ export function CustomerFormModal({
     }
     setFormError(null)
     if (!validate()) {
+      focusFirstFormError(formRef.current)
       return
     }
 
@@ -124,6 +127,7 @@ export function CustomerFormModal({
           ? error.message
           : 'Unable to save customer details.',
       )
+      focusFirstFormError(formRef.current)
     } finally {
       submittingRef.current = false
       setSubmitting(false)
@@ -157,6 +161,7 @@ export function CustomerFormModal({
         </div>
 
         <form
+          ref={formRef}
           onSubmit={(e) => void handleSubmit(e)}
           noValidate
           className="p-6 space-y-5 max-h-[75vh] overflow-y-auto"
@@ -202,7 +207,10 @@ export function CustomerFormModal({
                   : 'e.g. Aarav Mehta'
               }
               value={name}
-              onChange={(e) => setName(e.target.value)}
+              onChange={(e) => {
+                setName(e.target.value)
+                if (nameError) setNameError(null)
+              }}
               error={nameError}
             />
 
@@ -229,7 +237,10 @@ export function CustomerFormModal({
               name="email"
               placeholder="client@example.com"
               value={email}
-              onChange={(e) => setEmail(e.target.value)}
+              onChange={(e) => {
+                setEmail(e.target.value)
+                if (emailError) setEmailError(null)
+              }}
               error={emailError}
             />
           </div>

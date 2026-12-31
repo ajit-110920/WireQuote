@@ -9,6 +9,7 @@ import {
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import { CustomerPicker } from '@/components/customers/CustomerPicker'
 import { DashboardLayout } from '@/components/layout/DashboardLayout'
+import { registerDirtyGuard } from '@/lib/dirtyNavGuard'
 import {
   CatalogueMatchAssistant,
   type MatchedDraftSelection,
@@ -281,16 +282,33 @@ function QuotationEditorWorkspace({
   const isReadOnly =
     !isRoleEditor || quoteStatus !== 'draft' || !quoteActive || isFinalized
   const isDirty = Boolean(savedSignature) && currentSignature !== savedSignature
+  const hasInvalidQuoteTerms =
+    (quoteDiscountType === 'percentage' && Number(quoteDiscountValue) > 100) ||
+    Number(quoteDiscountValue) < 0 ||
+    (requestedAdvanceType === 'percentage' && Number(requestedAdvanceValue) > 100) ||
+    Number(requestedAdvanceValue) < 0 ||
+    items.some((it) => {
+      const q = it.quantity.trim()
+      return q === '' || !Number.isFinite(Number(q)) || Number(q) <= 0
+    })
 
   useEffect(() => {
-    if (!isDirty) return
+    registerDirtyGuard(() => isDirty && !saving)
+    if (!isDirty) {
+      return () => {
+        registerDirtyGuard(null)
+      }
+    }
     const handler = (event: BeforeUnloadEvent) => {
       event.preventDefault()
       event.returnValue = ''
     }
     window.addEventListener('beforeunload', handler)
-    return () => window.removeEventListener('beforeunload', handler)
-  }, [isDirty])
+    return () => {
+      window.removeEventListener('beforeunload', handler)
+      registerDirtyGuard(null)
+    }
+  }, [isDirty, saving])
 
   // Redirect viewer trying to visit /quotations/new
   useEffect(() => {
@@ -625,7 +643,7 @@ function QuotationEditorWorkspace({
         name: mat.name,
         description: mat.specifications || mat.description || '',
         hsn_sac_code: mat.hsn_code ?? '',
-        unit_name: mat.unit_name ?? 'Nos',
+        unit_name: mat.unit_name ?? '',
         unit_symbol: mat.unit_symbol ?? '',
         quantity: '1.000',
         unit_price: mat.selling_price,
@@ -650,7 +668,7 @@ function QuotationEditorWorkspace({
         name: srv.name,
         description: srv.description ?? '',
         hsn_sac_code: srv.sac_code ?? '',
-        unit_name: srv.unit_name ?? 'Job',
+        unit_name: srv.unit_name ?? '',
         unit_symbol: srv.unit_symbol ?? '',
         quantity: '1.000',
         unit_price: srv.selling_price,
@@ -1671,6 +1689,16 @@ function QuotationEditorWorkspace({
                         }
                         className="w-full rounded-md border border-slate-300 px-2.5 py-1.5 text-sm"
                       />
+                      {item.item_type === 'service' &&
+                        !isReadOnly &&
+                        (item.unit_price.trim() === '' ||
+                          Number(item.unit_price) === 0) && (
+                          <p className="mt-0.5 text-[10px] font-medium text-amber-700">
+                            {item.unit_price.trim() === ''
+                              ? 'Enter rate (0.00 if free)'
+                              : 'Zero rate — confirm if free'}
+                          </p>
+                        )}
                     </div>
 
                     <div>
@@ -2055,7 +2083,9 @@ function QuotationEditorWorkspace({
                   data-testid="quote-grand-total"
                   className="text-xl font-bold text-[#225BDC] tabular-nums"
                 >
-                  {formatMoney(calcPreview?.grand_total ?? '0.00', currencyCode)}
+                  {hasInvalidQuoteTerms || Boolean(calcError)
+                    ? '— (fix invalid input)'
+                    : formatMoney(calcPreview?.grand_total ?? '0.00', currencyCode)}
                 </dd>
               </div>
               {Number(calcPreview?.requested_advance_amount ?? 0) > 0 && (
@@ -2123,6 +2153,11 @@ function QuotationEditorWorkspace({
             setSelectedTemplateId(tplId)
             if (typeof nextVersion === 'number') {
               setVersion(nextVersion)
+              if (quoteNumber) {
+                setNotice(`Updated template selection for ${quoteNumber} (v${nextVersion}).`)
+              } else {
+                setNotice(`Updated template selection (v${nextVersion}).`)
+              }
             }
           }}
         />

@@ -220,7 +220,18 @@ export function QuotationDocumentPreviewModal({
         versionToSend,
       )
       setAssignedVersion(updated.version)
-      setNotice('Saved template selection to this quotation.')
+      setPreview((prev) =>
+        prev
+          ? {
+              ...prev,
+              document: {
+                ...prev.document,
+                version: updated.version,
+              },
+            }
+          : prev,
+      )
+      setNotice(`Saved template selection to this quotation (v${updated.version}).`)
       onTemplateAssigned?.(selectedTemplateId, updated.version)
     } catch (err: unknown) {
       setError(
@@ -308,7 +319,13 @@ export function QuotationDocumentPreviewModal({
                   : 'Customer-facing quotation preview using authoritative persisted totals. Internal notes and purchase costs are excluded.'}
             </p>
           </div>
-          <Button type="button" variant="outline" size="sm" onClick={onClose}>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="shrink-0"
+            onClick={onClose}
+          >
             Close
           </Button>
         </div>
@@ -405,7 +422,7 @@ export function QuotationDocumentPreviewModal({
               variant="outline"
               size="sm"
               loading={downloading === 'docx'}
-              disabled={hasUnsavedChanges || downloading !== null}
+              disabled={loading || !preview || hasUnsavedChanges || downloading !== null}
               onClick={() => void handleDownload('docx')}
             >
               Download Word (.docx)
@@ -414,7 +431,7 @@ export function QuotationDocumentPreviewModal({
               type="button"
               size="sm"
               loading={downloading === 'pdf'}
-              disabled={hasUnsavedChanges || downloading !== null}
+              disabled={loading || !preview || hasUnsavedChanges || downloading !== null}
               onClick={() => void handleDownload('pdf')}
             >
               Download PDF
@@ -547,6 +564,19 @@ export function QuotationDocumentPreviewModal({
                   </div>
                 </div>
               </div>
+              {Number(doc.quote_discount_amount) > 0 && (
+                <p className="rounded border border-amber-200 bg-amber-50/70 px-3 py-2 text-[11px] leading-relaxed text-slate-700">
+                  <strong>Note on Quotation Discount:</strong> The quotation-level discount of{' '}
+                  {doc.discount_type === 'percentage' && Number(doc.discount_value) > 0
+                    ? `${Number(doc.discount_value)}% (${formatDocMoney(doc.quote_discount_amount, doc.currency_code)})`
+                    : formatDocMoney(doc.quote_discount_amount, doc.currency_code)}{' '}
+                  is allocated proportionally across line items on their{' '}
+                  {doc.gst_pricing_mode === 'inclusive'
+                    ? 'GST-exclusive net value (after any item-level discounts) before GST is recomputed'
+                    : 'net pre-tax value (after any item-level discounts) before GST is calculated'}
+                  . It is applied once and is already reflected in Taxable Value and Grand Total.
+                </p>
+              )}
 
               {/* Customer & Quote Details */}
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 text-xs">

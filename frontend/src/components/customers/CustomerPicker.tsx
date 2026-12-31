@@ -56,6 +56,15 @@ export function CustomerPicker({
     })
   }, [customers, search])
 
+  const duplicateNameCounts = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const c of filtered) {
+      const key = `${c.name.trim().toLowerCase()}|${(c.business_name ?? '').trim().toLowerCase()}`
+      counts.set(key, (counts.get(key) ?? 0) + 1)
+    }
+    return counts
+  }, [filtered])
+
   const duplicateMatch = useMemo(() => {
     const needle = newName.trim().toLowerCase()
     if (needle.length < 3) return null
@@ -155,13 +164,21 @@ export function CustomerPicker({
         className="w-full rounded-lg border border-[#CBD5E1] bg-white px-3 py-2 text-sm text-[#192943] focus-visible:border-[#225BDC] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#225BDC]/20"
       >
         <option value="">{placeholder}</option>
-        {filtered.map((c) => (
-          <option key={c.id} value={c.id}>
-            {c.name}
-            {c.business_name && c.business_name !== c.name ? ` (${c.business_name})` : ''}
-            {c.city ? ` — ${c.city}` : ''}
-          </option>
-        ))}
+        {filtered.map((c) => {
+          const dupKey = `${c.name.trim().toLowerCase()}|${(c.business_name ?? '').trim().toLowerCase()}`
+          const isDuplicateName = (duplicateNameCounts.get(dupKey) ?? 0) > 1
+          const locationParts = [c.city, c.state].filter(Boolean).join(', ')
+          const shortRef = isDuplicateName ? `#${c.id.slice(0, 6)}` : ''
+          const contactHint = isDuplicateName && c.phone ? c.phone : ''
+          const disambiguator = [locationParts, contactHint, shortRef].filter(Boolean).join(' · ')
+          return (
+            <option key={c.id} value={c.id}>
+              {c.name}
+              {c.business_name && c.business_name !== c.name ? ` (${c.business_name})` : ''}
+              {disambiguator ? ` — ${disambiguator}` : ''}
+            </option>
+          )
+        })}
       </select>
 
       {showInlineForm && (

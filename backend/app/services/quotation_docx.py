@@ -21,6 +21,7 @@ from app.services.quotation_document_data import (
     format_currency_value,
     format_hidden_column_disclosures,
     format_quantity_value,
+    format_quote_discount_allocation_note,
     resolve_advance_balance_rows,
     resolve_document_amount_mode,
 )
@@ -659,6 +660,16 @@ def render_quotation_docx(
         r1.font.size = Pt(10 if is_grand else 8.8)
         r1.bold = is_grand or is_adv
         r1.font.color.rgb = (white_rgb if tpl.layout_key != "classic_contractor" else accent_rgb) if is_grand else slate_900
+
+    discount_alloc_note = format_quote_discount_allocation_note(doc_data, prefer_symbol=True)
+    if discount_alloc_note:
+        disc_note_p = document.add_paragraph()
+        disc_note_p.paragraph_format.space_before = Pt(4)
+        disc_note_p.paragraph_format.space_after = Pt(2)
+        r_dn = disc_note_p.add_run(discount_alloc_note)
+        r_dn.font.size = Pt(8.0)
+        r_dn.font.italic = True
+        r_dn.font.color.rgb = slate_600
 
     if doc_data.document_mode == "balance_statement":
         p_hdr = document.add_paragraph()

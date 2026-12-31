@@ -1,4 +1,5 @@
 import { useRef, useState, type FormEvent } from 'react'
+import { focusFirstFormError } from '@/lib/formFocus'
 import { Alert } from '@/components/ui/Alert'
 import { Button } from '@/components/ui/Button'
 import { Input } from '@/components/ui/Input'
@@ -66,6 +67,7 @@ export function MaterialFormModal({
   const [formError, setFormError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const submittingRef = useRef(false)
+  const formRef = useRef<HTMLFormElement | null>(null)
 
   const validate = (): boolean => {
     let valid = true
@@ -115,6 +117,7 @@ export function MaterialFormModal({
     }
     setFormError(null)
     if (!validate()) {
+      focusFirstFormError(formRef.current)
       return
     }
 
@@ -147,6 +150,7 @@ export function MaterialFormModal({
           ? error.message
           : 'Unable to save material details.',
       )
+      focusFirstFormError(formRef.current)
     } finally {
       submittingRef.current = false
       setSubmitting(false)
@@ -179,6 +183,7 @@ export function MaterialFormModal({
         </div>
 
         <form
+          ref={formRef}
           onSubmit={(e) => void handleSubmit(e)}
           noValidate
           className="p-6 space-y-5 max-h-[75vh] overflow-y-auto"
@@ -192,7 +197,10 @@ export function MaterialFormModal({
               required
               placeholder="e.g. 2.5 sqmm FR Copper Wire"
               value={name}
-              onChange={(e) => setName(e.target.value)}
+              onChange={(e) => {
+                setName(e.target.value)
+                if (nameError) setNameError(null)
+              }}
               error={nameError}
             />
 
@@ -283,7 +291,10 @@ export function MaterialFormModal({
                 inputMode="decimal"
                 placeholder="0.00"
                 value={purchasePrice}
-                onChange={(e) => setPurchasePrice(e.target.value)}
+                onChange={(e) => {
+                  setPurchasePrice(e.target.value)
+                  if (purchaseError) setPurchaseError(null)
+                }}
                 error={purchaseError}
               />
             )}
@@ -294,7 +305,10 @@ export function MaterialFormModal({
               required
               placeholder="0.00"
               value={sellingPrice}
-              onChange={(e) => setSellingPrice(e.target.value)}
+              onChange={(e) => {
+                setSellingPrice(e.target.value)
+                if (sellingError) setSellingError(null)
+              }}
               error={sellingError}
             />
             <Input
@@ -304,7 +318,10 @@ export function MaterialFormModal({
               required
               placeholder="18.00"
               value={gstRate}
-              onChange={(e) => setGstRate(e.target.value)}
+              onChange={(e) => {
+                setGstRate(e.target.value)
+                if (gstError) setGstError(null)
+              }}
               error={gstError}
             />
           </div>

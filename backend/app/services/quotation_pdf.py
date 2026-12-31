@@ -36,6 +36,7 @@ from app.services.quotation_document_data import (
     format_currency_value,
     format_hidden_column_disclosures,
     format_quantity_value,
+    format_quote_discount_allocation_note,
     resolve_advance_balance_rows,
     resolve_document_amount_mode,
 )
@@ -829,6 +830,10 @@ def render_quotation_pdf(
         ])
     )
     story.append(KeepTogether([summary_wrapper]))
+    discount_alloc_note = format_quote_discount_allocation_note(doc, prefer_symbol=prefer_symbol)
+    if discount_alloc_note:
+        story.append(Spacer(1, 1.8 * mm))
+        story.append(Paragraph(_esc(discount_alloc_note), s_body_small))
     story.append(Spacer(1, 3.0 * mm))
 
     if doc.document_mode == "balance_statement":

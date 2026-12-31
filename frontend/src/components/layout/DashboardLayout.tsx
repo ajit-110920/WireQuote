@@ -4,6 +4,7 @@ import { BrandMark } from '@/components/ui/BrandMark'
 import { Button } from '@/components/ui/Button'
 import { useAuth } from '@/context/auth-context'
 import { useTenant } from '@/context/tenant-context'
+import { confirmLeaveIfDirty, registerDirtyGuard } from '@/lib/dirtyNavGuard'
 
 interface NavItem {
   to: string
@@ -105,6 +106,8 @@ export function DashboardLayout({ children }: { children: ReactNode }) {
     backendAuth?.profile?.full_name || user?.email || 'Authenticated User'
 
   const handleSignOut = async () => {
+    // Never block a required sign-out to preserve an unsaved draft
+    registerDirtyGuard(null)
     setSigningOut(true)
     try {
       await signOut()
@@ -196,7 +199,13 @@ export function DashboardLayout({ children }: { children: ReactNode }) {
             <NavLink
               key={item.to}
               to={item.to}
-              onClick={() => setMobileOpen(false)}
+              onClick={(e) => {
+                if (!confirmLeaveIfDirty()) {
+                  e.preventDefault()
+                  return
+                }
+                setMobileOpen(false)
+              }}
               className={({ isActive }) =>
                 `flex items-center justify-between gap-2 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
                   isActive

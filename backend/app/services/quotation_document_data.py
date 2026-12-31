@@ -171,6 +171,41 @@ def format_hidden_column_disclosures(
     return notes
 
 
+def format_quote_discount_allocation_note(
+    doc: QuotationDocumentData,
+    *,
+    prefer_symbol: bool = True,
+) -> str | None:
+    """Return a customer-readable explanation of quotation-level discount allocation.
+
+    Printed in PDF, DOCX, and document previews whenever a quotation-level discount
+    is present so readers understand how line amounts reconcile to the Taxable Value
+    without double-discounting.
+    """
+    if doc.quote_discount_amount <= Decimal("0.00"):
+        return None
+    formatted_amt = format_currency_value(
+        doc.quote_discount_amount, doc.currency_code, prefer_symbol=prefer_symbol
+    )
+    if doc.discount_type == "percentage" and doc.discount_value > Decimal("0.00"):
+        disc_desc = f"{doc.discount_value.normalize():f}% ({formatted_amt})"
+    else:
+        disc_desc = formatted_amt
+    if doc.gst_pricing_mode == "inclusive":
+        return (
+            f"Note on Quotation Discount: The quotation-level discount of {disc_desc} is "
+            "allocated proportionally across line items on their GST-exclusive net value "
+            "(after any item-level discounts) before GST is recomputed. It is applied once "
+            "and is already reflected in Taxable Value and Grand Total."
+        )
+    return (
+        f"Note on Quotation Discount: The quotation-level discount of {disc_desc} is "
+        "allocated proportionally across line items on their net pre-tax value "
+        "(after any item-level discounts) before GST is calculated. It is applied once "
+        "and is already reflected in Taxable Value and Grand Total."
+    )
+
+
 def resolve_advance_balance_rows(
     doc: QuotationDocumentData,
     *,

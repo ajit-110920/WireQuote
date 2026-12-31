@@ -1,4 +1,5 @@
 import { useRef, useState, type FormEvent } from 'react'
+import { focusFirstFormError } from '@/lib/formFocus'
 import { Alert } from '@/components/ui/Alert'
 import { Button } from '@/components/ui/Button'
 import { Input } from '@/components/ui/Input'
@@ -57,6 +58,7 @@ export function ServiceFormModal({
   const [formError, setFormError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const submittingRef = useRef(false)
+  const formRef = useRef<HTMLFormElement | null>(null)
 
   const validate = (): boolean => {
     let valid = true
@@ -108,6 +110,7 @@ export function ServiceFormModal({
     }
     setFormError(null)
     if (!validate()) {
+      focusFirstFormError(formRef.current)
       return
     }
 
@@ -137,6 +140,7 @@ export function ServiceFormModal({
           ? error.message
           : 'Unable to save service item. Please check all inputs.',
       )
+      focusFirstFormError(formRef.current)
     } finally {
       submittingRef.current = false
       setSubmitting(false)
@@ -176,6 +180,7 @@ export function ServiceFormModal({
         </div>
 
         <form
+          ref={formRef}
           onSubmit={(e) => void handleSubmit(e)}
           className="p-6 space-y-5 max-h-[75vh] overflow-y-auto"
           noValidate
@@ -191,7 +196,10 @@ export function ServiceFormModal({
               <Input
                 label="Service name *"
                 value={name}
-                onChange={(e) => setName(e.target.value)}
+                onChange={(e) => {
+                  setName(e.target.value)
+                  if (nameError) setNameError(null)
+                }}
                 error={nameError ?? undefined}
                 placeholder="e.g. Concealed Light Point Wiring"
                 required
@@ -272,7 +280,10 @@ export function ServiceFormModal({
                 step="0.01"
                 min="0"
                 value={costPrice}
-                onChange={(e) => setCostPrice(e.target.value)}
+                onChange={(e) => {
+                  setCostPrice(e.target.value)
+                  if (costError) setCostError(null)
+                }}
                 onWheel={(e) => e.currentTarget.blur()}
                 error={costError ?? undefined}
                 placeholder="Optional (Owner/Admin)"
@@ -286,7 +297,10 @@ export function ServiceFormModal({
               step="0.01"
               min="0"
               value={sellingPrice}
-              onChange={(e) => setSellingPrice(e.target.value)}
+              onChange={(e) => {
+                setSellingPrice(e.target.value)
+                if (sellingError) setSellingError(null)
+              }}
               onWheel={(e) => e.currentTarget.blur()}
               error={sellingError ?? undefined}
               required
@@ -300,7 +314,10 @@ export function ServiceFormModal({
               min="0"
               max="100"
               value={gstRate}
-              onChange={(e) => setGstRate(e.target.value)}
+              onChange={(e) => {
+                setGstRate(e.target.value)
+                if (gstError) setGstError(null)
+              }}
               onWheel={(e) => e.currentTarget.blur()}
               error={gstError ?? undefined}
               required
